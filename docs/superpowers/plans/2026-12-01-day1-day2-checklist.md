@@ -10,6 +10,23 @@
 
 **Spec:** `F:\Agent 项目实战｜陪练教练智能助手.md`（手册，唯一口径）+ [docs/design.md](../../design.md)
 
+## 下次开机：三分钟接上
+
+```powershell
+cd C:\Users\ASUS\Desktop\Coach-Agent
+docker compose -f deploy/docker-compose.dev.yml up -d db   # 容器不会开机自启，必须手动起
+docker compose -f deploy/docker-compose.dev.yml ps         # 等到 (healthy)
+
+cd backend
+.\.venv\Scripts\python.exe -m pytest -q                    # 期望 47 passed
+.\.venv\Scripts\python.exe -m scripts.demo_crud            # 期望 ALL CHECKS PASSED (13 项)
+```
+
+- 数据不会丢：库在命名卷 `deploy_pgdata` 里，`docker compose down`（不加 `-v`）也保留；换电脑才需要 `pg_dump`。
+- 当前库状态：1 教练 / 6 学员 / 5 课程（4 节课 + 1 条个人事务），`notifications`、`audit_logs` 为空属正常（Day 6 才有数据）。
+- **下一个任务 = Day 3（M4 高德接入）**，开工前只差一件事：把「Web 服务」类型的 `AMAP_KEY` 写进 `.env`，再把 `MAP_PROVIDER=mock` 改成 `amap`。
+- 若 Key 还没申请，可先做 Day 3 的代码骨架（`AmapProvider` + `map_cache` 两级缓存 + `warm_matrix` 预热脚本），Key 到手直接验证。
+
 ## 进度（2026-12-01 更新）
 
 | 阶段 | 状态 | 提交 |
