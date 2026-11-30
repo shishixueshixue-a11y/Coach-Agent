@@ -1,0 +1,52 @@
+"""全局配置：所有环境变量只在这里读一次。
+
+约定：
+- 变量名 = 字段名的大写（AMAP_KEY -> amap_key），由 pydantic-settings 自动映射；
+- 仓库根目录的 .env 同时服务本地开发与 Docker Compose，避免两份配置漂移；
+- 任何模块都不允许直接 os.environ["XXX"]，一律 get_settings().xxx，便于测试替换。
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/app/config.py -> backend/app -> backend -> 仓库根
+ROOT_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE = ROOT_DIR / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_FILE),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "dev"
+    database_url: str = "postgresql+psycopg://app:app@localhost:5432/coach"
+    frontend_origin: str = "http://localhost:5173"
+    jwt_secret: str = "change-me"
+
+    amap_key: str = ""
+    map_provider: str = "amap"  # amap | mock
+
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.deepseek.com"
+    llm_model: str = "deepseek-chat"
+
+    vision_api_key: str = ""
+    vision_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    vision_model: str = "qwen-vl-max"
+
+    sms_provider: str = "mock"  # mock | aliyun
+    sms_access_key_id: str = ""
+    sms_access_key_secret: str = ""
+    sms_sign_name: str = ""
+    sms_template_code: str = ""
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """进程内只构造一次；测试里可用 get_settings.cache_clear() 重置。"""
+    return Settings()

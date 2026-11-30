@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.uv-cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Node
+node_modules/
+dist/
+.vite/
+.npm-cache/
+
+# 环境与密钥（.env 永不提交）
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 数据与产物
+*.db
+*.sqlite3
+backups/
+data/
+*.log
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

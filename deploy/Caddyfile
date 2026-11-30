@@ -1,0 +1,23 @@
+# 未备案阶段：直接用 IP:8080 访问，不配域名、不申请证书。
+# 备案通过后，把下面的 :8080 换成你的域名（Caddy 会自动申请 HTTPS 证书），其余不变。
+:8080 {
+	encode gzip
+
+	# 后端 API
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	# 前端静态文件（CI 构建后放到 /opt/coach/web，挂载到 /srv）
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+	}
+}

@@ -1,0 +1,43 @@
+[project]
+name = "coach-agent-backend"
+version = "0.1.0"
+description = "陪练教练智能助手 - 后端"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.4",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "httpx>=0.27",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [".venv", ".uv-cache"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# B008：FastAPI 的 Depends()/Query() 就是写在默认参数里的，这是官方惯用法
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+# 排课与 Agent 依赖在对应里程碑再装，避免 Day 1 装一堆用不上的包：
+#   M5: uv add ortools
+#   M6: uv add langgraph langgraph-checkpoint-postgres langchain-openai

@@ -1,0 +1,21 @@
+# 本地开发只需要数据库；API 与前端用 uv / pnpm 直接跑，改代码即时生效。
+# 生产拓扑见 docs/superpowers/plans 里的部署章节（db + api + caddy）。
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: coach-db
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: coach
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d coach"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
