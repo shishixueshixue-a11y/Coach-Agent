@@ -1,0 +1,407 @@
+"""课程业务规则：时长档位、通勤冲突、状态机、课时累计。
+
+这是 Day 2 最核心也最容易写错的模块，三条硬规矩：
+1. 时长只能是 60/90/120，且必须等于 end_at - start_at（三个字段不许互相矛盾）；
+2. 冲突校验按「同教练 + 同一天」取相邻课，个人事务(type=event)不产生通勤缓冲；
+3. 改已确认课程的时间或地点，状态必须回退成待确认并重发通知。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date as date_type
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+from app.models import Coach, Lesson, Notification, Student
+from app.models.enums import (
+    DURATIONS,
+    LessonSource,
+    LessonStatus,
+    LessonType,
+    NotificationStatus,
+    StudentStatus,
+)
+from app.providers.map import GeoPoint, MapProvider, get_map_provider
+from app.repositories.lesson_repo import LessonRepository
+from app.repositories.student_repo import StudentRepository
+from app.services.errors import ConflictError, NotFoundError, ValidationError
+
+# 项目统一用北京时间存 TIMESTAMPTZ；调用方传 naive 时间时按北京时间补时区，
+# 而不是静默当 UTC —— 后者会让"晚上 8 点的课"跑到第二天早上。
+CST = timezone(timedelta(hours=8))
+
+EDITABLE_FIELDS = {
+    "start_at",
+    "end_at",
+    "duration_minutes",
+    "address",
+    "lng",
+    "lat",
+    "student_id",
+    "type",
+}
+
+
+@dataclass
+class _Draft:
+    """冲突校验用的临时对象：先在草稿上算，校验通过再写回实体。
+
+    这样校验失败时 ORM 对象没有被改脏，调用方可以继续用同一个 session，
+    不会出现"报错了但内存里的课已经变了"的诡异状态。
+    """
+
+    coach_id: int
+    date: date_type
+    start_at: datetime
+    end_at: datetime
+    type: str
+    lng: float | None
+    lat: float | None
+
+
+def ensure_aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=CST)
+
+
+def minutes_between(start: datetime, end: datetime) -> int:
+    return int((end - start).total_seconds() // 60)
+
+
+def _fmt(value: datetime) -> str:
+    return value.astimezone(CST).strftime("%m-%d %H:%M")
+
+
+class LessonService:
+    def __init__(self, db: Session, map_provider: MapProvider | None = None) -> None:
+        self.db = db
+        self.repo = LessonRepository(db)
+        self.students = StudentRepository(db)
+        self.map = map_provider or get_map_provider()
+
+    # ------------------------------------------------------------------ 查询
+    def get(self, coach_id: int, lesson_id: int) -> Lesson:
+        lesson = self.repo.get(lesson_id, coach_id)
+        if lesson is None:
+            raise NotFoundError(f"课程 {lesson_id} 不存在", lesson_id=lesson_id)
+        return lesson
+
+    def list_on_day(self, coach_id: int, day: date_type) -> list[Lesson]:
+        return self.repo.list_on_day(coach_id, day)
+
+    def search(self, coach_id: int, **filters: object) -> list[Lesson]:
+        return self.repo.search(coach_id, **filters)  # type: ignore[arg-type]
+
+    # ------------------------------------------------------------------ 创建
+    def create(
+        self,
+        coach_id: int,
+        *,
+        start_at: datetime,
+        end_at: datetime,
+        duration_minutes: int,
+        student_id: int | None = None,
+        lesson_type: str = LessonType.LESSON,
+        address: str | None = None,
+        lng: float | None = None,
+        lat: float | None = None,
+        source: str = LessonSource.MANUAL,
+        status: str | None = None,
+    ) -> Lesson:
+        start_at = ensure_aware(start_at)
+        end_at = ensure_aware(end_at)
+        self._validate_duration(start_at, end_at, duration_minutes)
+
+        if lesson_type not in set(LessonType):
+            raise ValidationError(f"未知课型：{lesson_type}", field="type")
+
+        student: Student | None = None
+        if lesson_type == LessonType.LESSON:
+            if student_id is None:
+                raise ValidationError("授课课程必须指定学员", field="student_id")
+            student = self._get_student(coach_id, student_id)
+            if student.status != StudentStatus.ACTIVE:
+                raise ConflictError(
+                    f"学员「{student.name}」当前状态是 {student.status}，只有活跃学员能排课",
+                    student_status=student.status,
+                )
+            address = address or student.address
+            lng = student.lng if lng is None else lng
+            lat = student.lat if lat is None else lat
+        elif student_id is not None:
+            student = self._get_student(coach_id, student_id)
+
+        lesson = Lesson(
+            coach_id=coach_id,
+            student_id=student.id if student else None,
+            type=lesson_type,
+            date=start_at.date(),
+            start_at=start_at,
+            end_at=end_at,
+            duration_minutes=duration_minutes,
+            address=address,
+            lng=lng,
+            lat=lat,
+            status=status or LessonStatus.PENDING,
+            source=source,
+        )
+        draft = _Draft(
+            coach_id=coach_id,
+            date=lesson.date,
+            start_at=start_at,
+            end_at=end_at,
+            type=lesson_type,
+            lng=lng,
+            lat=lat,
+        )
+        self._assert_no_conflict(draft)
+        return self.repo.add(lesson)
+
+    # ------------------------------------------------------------------ 修改
+    def update(self, coach_id: int, lesson_id: int, **patch: object) -> Lesson:
+        unknown = set(patch) - EDITABLE_FIELDS
+        if unknown:
+            raise ValidationError(
+                f"这些字段不允许直接修改：{sorted(unknown)}（状态请用 confirm/complete/delete）"
+            )
+
+        lesson = self.get(coach_id, lesson_id)
+        if lesson.status in {LessonStatus.COMPLETED, LessonStatus.CANCELLED}:
+            raise ConflictError(
+                f"课程当前是 {lesson.status}，不能再修改",
+                lesson_status=lesson.status,
+            )
+
+        new_start = ensure_aware(patch.get("start_at") or lesson.start_at)  # type: ignore[arg-type]
+        new_end = ensure_aware(patch.get("end_at") or lesson.end_at)  # type: ignore[arg-type]
+        new_duration = int(patch.get("duration_minutes") or lesson.duration_minutes)  # type: ignore[arg-type]
+        self._validate_duration(new_start, new_end, new_duration)
+
+        new_type = str(patch.get("type") or lesson.type)
+        new_student_id = patch.get("student_id", lesson.student_id)
+        if new_student_id is not None:
+            new_student_id = int(new_student_id)  # type: ignore[arg-type]
+
+        new_address = patch.get("address", lesson.address)
+        new_lng = patch.get("lng", lesson.lng)
+        new_lat = patch.get("lat", lesson.lat)
+
+        if new_type == LessonType.LESSON:
+            if new_student_id is None:
+                raise ValidationError("授课课程必须指定学员", field="student_id")
+            student = self._get_student(coach_id, new_student_id)
+            if new_address is None:
+                new_address = student.address
+            if new_lng is None:
+                new_lng = student.lng
+            if new_lat is None:
+                new_lat = student.lat
+
+        draft = _Draft(
+            coach_id=coach_id,
+            date=new_start.date(),
+            start_at=new_start,
+            end_at=new_end,
+            type=new_type,
+            lng=new_lng,  # type: ignore[arg-type]
+            lat=new_lat,  # type: ignore[arg-type]
+        )
+        self._assert_no_conflict(draft, exclude_id=lesson.id)
+
+        # 判定"是否动了时间或地点"：决定已确认课程要不要回退 + 重发通知
+        time_or_place_changed = (
+            new_start != lesson.start_at
+            or new_end != lesson.end_at
+            or new_address != lesson.address
+            or new_student_id != lesson.student_id
+        )
+
+        lesson.start_at = new_start
+        lesson.end_at = new_end
+        lesson.duration_minutes = new_duration
+        lesson.date = new_start.date()
+        lesson.type = new_type
+        lesson.student_id = new_student_id
+        lesson.address = new_address
+        lesson.lng = new_lng  # type: ignore[assignment]
+        lesson.lat = new_lat  # type: ignore[assignment]
+
+        if time_or_place_changed and lesson.status == LessonStatus.CONFIRMED:
+            lesson.status = LessonStatus.PENDING
+            self._queue_notification(lesson, template="reschedule")
+
+        self.db.flush()
+        return lesson
+
+    # ------------------------------------------------------------------ 状态
+    def confirm(self, coach_id: int, lesson_id: int) -> Lesson:
+        """学员回执 / 确认链接确认。Day 6 由短信回调调用，现在先留入口。"""
+        lesson = self.get(coach_id, lesson_id)
+        if lesson.status == LessonStatus.CONFIRMED:
+            return lesson  # 幂等
+        if lesson.status in {LessonStatus.COMPLETED, LessonStatus.CANCELLED}:
+            raise ConflictError(
+                f"课程当前是 {lesson.status}，不能确认", lesson_status=lesson.status
+            )
+        lesson.status = LessonStatus.CONFIRMED
+        self.db.flush()
+        return lesson
+
+    def complete(self, coach_id: int, lesson_id: int) -> Lesson:
+        """课后标记完成并累计课时。completed_at 是幂等闸门。"""
+        lesson = self.get(coach_id, lesson_id)
+        if lesson.completed_at is not None:
+            return lesson  # 重复标记不重复累计
+        if lesson.status == LessonStatus.CANCELLED:
+            raise ConflictError("已取消的课程不能标记完成", lesson_status=lesson.status)
+
+        lesson.status = LessonStatus.COMPLETED
+        lesson.completed_at = datetime.now(CST)
+
+        # 手册 P0：工作与驾驶两类课时分开累计
+        if lesson.type == LessonType.LESSON and lesson.student is not None:
+            lesson.student.driving_minutes += lesson.duration_minutes
+        elif lesson.student is not None:
+            lesson.student.work_minutes += lesson.duration_minutes
+        else:
+            coach = self.db.get(Coach, coach_id)
+            if coach is None:
+                raise NotFoundError(f"教练 {coach_id} 不存在")
+            coach.work_minutes += lesson.duration_minutes
+
+        self.db.flush()
+        return lesson
+
+    def delete(self, coach_id: int, lesson_id: int, *, force: bool = False) -> Lesson:
+        """删除课程：一律软删为 cancelled，已确认的必须二次确认 + 通知学员。"""
+        lesson = self.get(coach_id, lesson_id)
+        if lesson.status == LessonStatus.COMPLETED:
+            raise ConflictError("已完成的课程不能删除（历史与课时账目要保留）")
+        if lesson.status == LessonStatus.CANCELLED:
+            return lesson  # 幂等
+
+        was_confirmed = lesson.status == LessonStatus.CONFIRMED
+        if was_confirmed and not force:
+            raise ConflictError(
+                "这是学员已确认的课程，删除会通知学员取消。请二次确认后带 force=true 重试",
+                requires_confirmation=True,
+            )
+
+        lesson.status = LessonStatus.CANCELLED
+        if was_confirmed:
+            self._queue_notification(lesson, template="cancel")
+        self.db.flush()
+        return lesson
+
+    # -------------------------------------------------------------- 内部实现
+    def _validate_duration(
+        self, start_at: datetime, end_at: datetime, duration_minutes: int
+    ) -> None:
+        if duration_minutes not in DURATIONS:
+            raise ValidationError(
+                f"课程时长只能是 {DURATIONS} 分钟之一，收到 {duration_minutes}",
+                field="duration_minutes",
+            )
+        if end_at <= start_at:
+            raise ValidationError("结束时间必须晚于开始时间", field="end_at")
+        actual = minutes_between(start_at, end_at)
+        if actual != duration_minutes:
+            raise ValidationError(
+                f"时长与起止时间不一致：{start_at:%H:%M}-{end_at:%H:%M} 是 {actual} 分钟，"
+                f"但填的是 {duration_minutes} 分钟",
+                field="duration_minutes",
+            )
+
+    def _get_student(self, coach_id: int, student_id: int) -> Student:
+        student = self.students.get(student_id, coach_id)
+        if student is None:
+            raise NotFoundError(f"学员 {student_id} 不存在", student_id=student_id)
+        return student
+
+    def _travel_minutes(self, a: _Draft, b: _Draft) -> int:
+        """两点之间的通勤需求（已含缓冲）。个人事务不产生通勤约束。"""
+        if a.type != LessonType.LESSON or b.type != LessonType.LESSON:
+            return 0
+        if None in (a.lng, a.lat, b.lng, b.lat):
+            return 0  # 没有坐标就算不出通勤，交给 Day 3 的 geocode 补齐
+        return self.map.travel_minutes(
+            GeoPoint(a.lng, a.lat),  # type: ignore[arg-type]
+            GeoPoint(b.lng, b.lat),  # type: ignore[arg-type]
+        )
+
+    def _assert_no_conflict(self, draft: _Draft, exclude_id: int | None = None) -> None:
+        for other in self.repo.list_on_day(draft.coach_id, draft.date):
+            if exclude_id is not None and other.id == exclude_id:
+                continue
+
+            other_draft = _Draft(
+                coach_id=other.coach_id,
+                date=other.date,
+                start_at=other.start_at,
+                end_at=other.end_at,
+                type=other.type,
+                lng=other.lng,
+                lat=other.lat,
+            )
+            label = (
+                f"{_fmt(other.start_at)}-{other.end_at.astimezone(CST):%H:%M}"
+                f"（{other.student.name if other.student else '个人事务'}）"
+            )
+
+            # 1) 时间重叠：同一时段教练只能上一节课（H2）
+            if draft.start_at < other.end_at and other.start_at < draft.end_at:
+                raise ConflictError(
+                    f"时间冲突：与 {label} 重叠了",
+                    conflict_type="overlap",
+                    conflict_lesson_id=other.id,
+                )
+
+            # 2) 相邻课之间要留足地图驾车时间（H5）
+            if other.end_at <= draft.start_at:
+                gap = minutes_between(other.end_at, draft.start_at)
+                need = self._travel_minutes(other_draft, draft)
+            else:
+                gap = minutes_between(draft.end_at, other.start_at)
+                need = self._travel_minutes(draft, other_draft)
+
+            if gap < need:
+                raise ConflictError(
+                    f"通勤时间不足：与 {label} 之间需要 {need} 分钟（含缓冲），实际只有 {gap} 分钟",
+                    conflict_type="travel_buffer",
+                    conflict_lesson_id=other.id,
+                    required_minutes=need,
+                    actual_minutes=gap,
+                )
+
+    def _queue_notification(self, lesson: Lesson, *, template: str) -> Notification:
+        """生成一条待发通知（Day 6 接短信 Mock 后由发送器消费）。
+
+        Day 2 只保证"改已确认课程会留下一条待发记录"，正文模板在 Day 6 定稿。
+        """
+        student = lesson.student
+        coach = self.db.get(Coach, lesson.coach_id)
+        who = student.name if student else "学员"
+        coach_name = coach.name if coach and coach.name else "教练"
+        start_text = lesson.start_at.astimezone(CST).strftime("%m月%d日 %H:%M")
+        end_text = lesson.end_at.astimezone(CST).strftime("%H:%M")
+        when = f"{start_text}-{end_text}"
+
+        if template == "cancel":
+            content = f"【陪练助手】{who}学员，{when} 的课程已取消，如有疑问请联系{coach_name}。"
+        else:
+            content = (
+                f"【陪练助手】{who}学员，你的教练{coach_name}把课程调整为：{when}，"
+                f"接送地点：{lesson.address or '待定'}。请回复确认。"
+            )
+
+        notification = Notification(
+            lesson_id=lesson.id,
+            channel="mock",
+            template=template,
+            content=content,
+            status=NotificationStatus.PENDING,
+        )
+        self.db.add(notification)
+        self.db.flush()
+        return notification

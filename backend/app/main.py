@@ -1,10 +1,12 @@
-"""FastAPI 入口：只做装配（中间件、路由、生命周期），不写业务逻辑。"""
+"""FastAPI 入口：只做装配（中间件、路由、异常映射），不写业务逻辑。"""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from app.api.routes import health
+from app.api.routes import health, lessons, students
 from app.config import get_settings
+from app.services.errors import AppError
 
 settings = get_settings()
 
@@ -23,7 +25,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(AppError)
+async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
+    """把业务异常翻译成统一错误体：{code, message, details}。
+
+    好处是前端可以按 code 判断（比如 CONFLICT + requires_confirmation
+    就弹二次确认框），而不是靠解析中文文案。
+    """
+    return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+
+
 app.include_router(health.router, prefix="/api")
+app.include_router(students.router, prefix="/api")
+app.include_router(lessons.router, prefix="/api")
 
 
 @app.get("/", tags=["meta"])
