@@ -31,6 +31,12 @@ select = ["E", "F", "I", "B", "UP"]
 # B008：FastAPI 的 Depends()/Query() 就是写在默认参数里的，这是官方惯用法
 ignore = ["B008"]
 
+[tool.ruff.lint.isort]
+# backend/ 下有个 alembic/ 迁移目录，不显式声明会被当成「本地模块」排到第一方，
+# 既误导 import 顺序，也让人误以为迁移目录会遮蔽安装的 alembic 包。
+known-first-party = ["app"]
+known-third-party = ["alembic"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

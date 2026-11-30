@@ -8,8 +8,11 @@ services:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: coach
+    # 宿主机用 5433，不是 5432：很多机器（包括本项目的开发机）已经装了原生
+    # PostgreSQL 并在 5432 上监听，Docker 能绑上去但你的连接会被原生库抢走，
+    # 表现为"容器 healthy、密码却认证失败"。映射到 5433 后互不干扰。
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
