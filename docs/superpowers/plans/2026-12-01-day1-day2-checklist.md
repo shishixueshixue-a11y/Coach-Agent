@@ -24,7 +24,14 @@
 | D2-8 状态机接线 | ✅ | `fbbf6fe` |
 | D2-9 脚本化验收（13 项） | ✅ | `fbbf6fe` |
 | D2-10 提交 | ✅ | `fbbf6fe` |
-| D1-1 ~ D1-8 设计文档 | ⬜ **未做**（design.md 仍有 7 处【填写】，api.md / dialogue-cases.md 未创建） | — |
+| D1-1 口径裁定（D-1/D-2/D-3） | ✅ | 见 design.md §1.1 |
+| D1-2 ER 图 + 索引清单 | ✅ | design.md §4（Mermaid） |
+| D1-3 状态机 + 迁移表 | ✅ | design.md §5 |
+| D1-4 对话状态图 + interrupt 契约 | ✅ | design.md §6 |
+| D1-5 排课模型 H1–H8 映射 | ✅ | design.md §7 |
+| D1-6 接口契约 | ✅ | [api.md](../../api.md) |
+| D1-7 20 条对话验收用例 | ✅ | [dialogue-cases.md](../../dialogue-cases.md) |
+| D1-8 自检与提交 | ✅ | `docs: design spec, er diagram, dialog state machine, cpsat model` |
 
 > Day 2 实际验收命令（干净库可全跑）：
 > ```powershell
