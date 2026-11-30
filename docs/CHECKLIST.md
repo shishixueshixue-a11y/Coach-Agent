@@ -183,7 +183,8 @@ git push -u origin main
 | 报错 / 现象 | 原因 | 解决 |
 |---|---|---|
 | `No interpreter found for Python 3.12` | uv 没装 3.12 | `uv python install 3.12`，再 `uv python pin 3.12` |
-| `connection refused ... 5432` | 数据库没起 / 端口没映射 | `docker compose -f deploy/docker-compose.dev.yml up -d db`，`docker ps` 看状态 |
+| `connection refused ... 5433` | 数据库没起 / 端口没映射（宿主端口是 5433，容器内 5432） | `docker compose -f deploy/docker-compose.dev.yml up -d db`，`docker ps` 看状态 |
+| 库能连但密码认证失败 | 本机原生 PostgreSQL 占了 5432，连接被它抢走 | 确认 `.env` 的 `DATABASE_URL` 端口是 **5433**；见 `deploy/docker-compose.dev.yml` 注释 |
 | `/api/health` 返回 503 | 后端连不上库 | 检查 `.env` 的 `DATABASE_URL` 与容器端口 |
 | 前端请求 404 | 没走代理 / 路径少了 `/api` | 请求写 `/api/xxx`；确认 `vite.config.js` 的 proxy |
 | CORS 报错 | 直连 8000 且 Origin 不在白名单 | 开发时统一走 Vite 代理；或把地址加进 `FRONTEND_ORIGIN` |
