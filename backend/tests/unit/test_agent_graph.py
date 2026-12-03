@@ -142,3 +142,65 @@ def test_chitchat_ends_without_tools(coach, db) -> None:
     assert "__interrupt__" not in state
     assert "建档" in state["messages"][-1].content
     assert llm.bound_tools == [], "闲聊不该绑定工具"
+
+# ---------------- 重复调用检测 ----------------
+
+from app.agent.graph import repeated_call_in_last_message  # noqa: E402
+
+
+def test_repeated_call_detected_when_same_args() -> None:
+    history = [tool_call("list_lessons", {"day": "2026-12-07"}, "c1")]
+    last = tool_call("list_lessons", {"day": "2026-12-07"}, "c2")
+    assert repeated_call_in_last_message([*history, last]) is True
+
+
+def test_repeated_call_allows_same_tool_with_different_args() -> None:
+    history = [tool_call("list_lessons", {"day": "2026-12-07"}, "c1")]
+    last = tool_call("list_lessons", {"day": "2026-12-08"}, "c2")
+    assert repeated_call_in_last_message([*history, last]) is False
+
+
+def test_repeated_call_ignores_plain_messages() -> None:
+    assert repeated_call_in_last_message([AIMessage(content="好的")]) is False
+
+
+def test_graph_wraps_up_instead_of_calling_tool_twice(coach, db) -> None:
+    graph, _llm = make_graph(
+        db,
+        coach.id,
+        [
+            AIMessage(content="lesson"),
+            tool_call("list_lessons", {}, "c1"),
+            tool_call("list_lessons", {}, "c2"),
+            AIMessage(content="这周的课已经查过了，结果见上。"),
+        ],
+    )
+    state = graph.invoke(
+        {"messages": [HumanMessage("这周有啥课")], "coach_id": coach.id},
+        config={"configurable": {"thread_id": "dup-1"}},
+    )
+    assert state["messages"][-1].content == "这周的课已经查过了，结果见上。"
+    # 第二次调用没执行，只补了一条"已跳过"的 ToolMessage 把历史闭合
+    tool_messages = [m for m in state["messages"] if getattr(m, "type", "") == "tool"]
+    skipped = [m for m in tool_messages if "已跳过" in str(m.content)]
+    assert len(skipped) == 1
+    assert len(tool_messages) == 2
+
+def test_three_calls_to_same_tool_also_wraps_up() -> None:
+    history = [
+        tool_call("list_lessons", {"day": "2026-12-07"}, "c1"),
+        tool_call("list_lessons", {"day": "2026-12-08"}, "c2"),
+    ]
+    last = tool_call("list_lessons", {"day": "2026-12-09"}, "c3")
+    assert repeated_call_in_last_message([*history, last]) is True
+
+def test_three_parallel_calls_in_one_message_wrap_up() -> None:
+    last = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "list_lessons", "args": {"day": "2026-12-07"}, "id": "a"},
+            {"name": "list_lessons", "args": {"day": "2026-12-08"}, "id": "b"},
+            {"name": "list_lessons", "args": {"day": "2026-12-09"}, "id": "c"},
+        ],
+    )
+    assert repeated_call_in_last_message([last]) is True

@@ -122,6 +122,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="对话测试集评估")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 条（冒烟用）")
     parser.add_argument("--only", choices=["all", "read", "write"], default="all")
+    parser.add_argument("--ids", default="", help="只跑指定用例，逗号分隔，如 R13,W01")
     parser.add_argument("--push", action="store_true", help="把用例推到 LangSmith Dataset")
     parser.add_argument(
         "--push-results", action="store_true", help="把本次结果推到 Dataset 作为实验"
@@ -130,6 +131,9 @@ def main() -> int:
 
     settings = get_settings()
     cases = load_cases(args.only)
+    if args.ids:
+        wanted = {item.strip().upper() for item in args.ids.split(",") if item.strip()}
+        cases = [c for c in cases if c["id"].upper() in wanted]
     if args.limit:
         cases = cases[: args.limit]
     if not cases:

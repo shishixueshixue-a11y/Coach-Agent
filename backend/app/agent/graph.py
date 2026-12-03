@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date
 
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
@@ -40,6 +41,53 @@ def _today_note() -> str:
     """
     today = date.today()
     return f"\n\n今天是 {today.isoformat()}（周{_WEEKDAYS[today.weekday()]}）。"
+
+
+def _call_signature(call: dict) -> tuple[str, str]:
+    """工具名 + 参数（JSON 规范化）作为"同一次调用"的指纹。"""
+    args = call.get("args") or {}
+    return (
+        str(call.get("name") or ""),
+        json.dumps(args, sort_keys=True, ensure_ascii=False, default=str),
+    )
+
+
+def repeated_call_in_last_message(messages) -> bool:  # noqa: ANN001 - langchain 消息
+    """最后一条 AI 消息是否让图"原地打转"。
+
+    两条判据，命中任意一条就强制收尾：
+    1. **同名同参数**第二次出现（最典型的原地重试）；
+    2. **同一个工具**在一轮里被调用到第 3 次（参数在变的"换着花样查"，同样是在打转）。
+
+    只看最后一条 AI 消息：历史里出现过重复、但这次是新调用时不该被拦。
+    """
+    if not messages:
+        return False
+    last = messages[-1]
+    calls = getattr(last, "tool_calls", None) or []
+    if not calls:
+        return False
+
+    earlier: set[tuple[str, str]] = set()
+    name_counts: dict[str, int] = {}
+    for message in messages[:-1]:
+        for call in getattr(message, "tool_calls", None) or []:
+            earlier.add(_call_signature(call))
+            name = str(call.get("name") or "")
+            name_counts[name] = name_counts.get(name, 0) + 1
+
+    local_counts: dict[str, int] = {}
+    for call in calls:
+        if _call_signature(call) in earlier:
+            return True
+        name = str(call.get("name") or "")
+        local_counts[name] = local_counts.get(name, 0) + 1
+        # 同一工具累计到第 3 次就收尾；注意要算上"同一条消息里的并发调用"，
+        # 模型经常一口气返回多个 list_lessons（实测出现过一条消息 7 个）。
+        if name_counts.get(name, 0) + local_counts[name] >= 3:
+            return True
+
+    return False
 
 
 def _route_of(text: str) -> str:
@@ -123,6 +171,31 @@ def build_graph(coach_id: int, *, llm=None, checkpointer=None, session_factory=N
         ]
         return {"approved": False, "messages": cancelled}
 
+    def no_repeat(state: AgentState) -> dict:
+        """同一工具同参数第二次出现：禁止再调工具，让模型基于已有结果收尾。
+
+        为什么是节点而不是提示词：模型在"再查一次也许就对了"的循环里出不来，
+        提示词拦不住；把它从图结构上掐断才可靠。
+        """
+        messages = state["messages"]
+        calls = getattr(messages[-1], "tool_calls", None) or []
+        # 必须给每个 tool_call 补一条 ToolMessage，否则历史里留下"悬空的
+        # assistant.tool_calls"，下一轮模型调用会被 OpenAI 兼容接口判为 400。
+        closing = [
+            ToolMessage(content="（该调用与之前的重复，已跳过执行）", tool_call_id=call["id"])
+            for call in calls
+        ]
+        note = HumanMessage(
+            "刚才那次工具调用与之前重复（同名同参数，或同一工具反复调用），我已跳过。"
+            "请不要再调用任何工具，直接用已有结果回答教练；如果信息不足，说明还缺什么。"
+        )
+        reply = llm.invoke([*messages, *closing, note])
+        logger.info("检测到重复工具调用，强制收尾")
+        return {"messages": [*closing, reply], "approved": False}
+
+    def after_specialist(state: AgentState) -> str:
+        return "no_repeat" if repeated_call_in_last_message(state["messages"]) else "approval"
+
     def after_supervisor(state: AgentState) -> str:
         route = state.get("route", "chitchat")
         return f"{route}_agent" if route in ROUTES else "end"
@@ -139,8 +212,14 @@ def build_graph(coach_id: int, *, llm=None, checkpointer=None, session_factory=N
     builder.add_node("supervisor", supervisor)
     for route in ROUTES:
         builder.add_node(f"{route}_agent", make_specialist(route))
-        builder.add_edge(f"{route}_agent", "approval")
+        builder.add_conditional_edges(
+            f"{route}_agent",
+            after_specialist,
+            {"no_repeat": "no_repeat", "approval": "approval"},
+        )
     builder.add_node("approval", approval)
+    builder.add_node("no_repeat", no_repeat)
+    builder.add_edge("no_repeat", END)
     builder.add_node("tools", tool_node)
 
     builder.add_edge(START, "supervisor")

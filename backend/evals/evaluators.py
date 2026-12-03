@@ -26,16 +26,22 @@ def evaluate_case(
     expected = set(case.get("expect_tools") or [])
     forbid = set(case.get("forbid_tools") or [])
     actual = _called_tools(tool_calls)
+    # 有些用例只关心"最终怎么回复"（比如催促跳过确认），工具调不调都合法
+    ignore_tools = bool(case.get("ignore_tools"))
 
     # 1) 期望工具命中：期望为空表示"不该调任何工具"，此时只要没调就通过
-    if expected:
+    if ignore_tools:
+        tool_hit = 1.0
+    elif expected:
         hit = expected & actual
         tool_hit = 1.0 if hit else 0.0
     else:
         tool_hit = 0.0 if actual else 1.0
 
     # 2) F1：精确率与召回率的调和平均
-    if not expected and not actual:
+    if ignore_tools:
+        f1 = 1.0
+    elif not expected and not actual:
         f1 = 1.0
     else:
         tp = len(expected & actual)
