@@ -88,6 +88,21 @@ cd backend
 - 求解结果只写 `schedules` 表，**不直接生成课程**——教练确认后才落 `lessons`，避免驳回留下脏数据。
 - 接口：`POST /api/schedules/solve`（无解返回 200 + `status=infeasible` + 原因，参数错才是 422）。
 
+## 对话 Agent（LangGraph）
+
+教练说人话，Agent 调用业务工具完成建档 / 查档 / 建课 / 改课 / 排课。**所有写操作先弹确认卡片**，确认后才执行。
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m scripts.demo_agent                    # 交互式多轮对话
+.\.venv\Scripts\python.exe -m scripts.demo_agent -m "我明天有几节课？"   # 单轮
+.\.venv\Scripts\python.exe -m scripts.demo_agent --thread demo-1     # 续上一个会话
+```
+
+- 结构：`supervisor` 路由 → 学员/课程/排课 三个专家 → `approval`（写操作 `interrupt()` 等你确认）→ 工具执行。
+- 确认是**图结构**保证的：只有 approval 能连到 tools，提示词骗不过去。
+- 接口：`POST /api/chat`、`POST /api/chat/resume`；`AGENT_CHECKPOINTER=postgres` 时确认状态可跨重启恢复。
+
 ## 文档
 
 - [开工清单（照着做）](docs/CHECKLIST.md)

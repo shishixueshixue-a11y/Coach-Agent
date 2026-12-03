@@ -286,6 +286,29 @@ LangGraph 用 `interrupt()` 挂起，checkpointer 存 Postgres，`thread_id = f"
 
 前端弹窗只能保证"这一次页面"的确认，而 Agent 的写操作可能是异步的（排课求解 30 秒、短信批量发送）。把确认状态放进 LangGraph 的 checkpoint，刷新页面、换设备、服务重启都能续上——这是选 LangGraph 而不是自己写状态机的直接原因。
 
+### 6.3 落地结构（Day 5 实现）
+
+```text
+supervisor ──student──→ student_agent ─┐
+           ──lesson───→ lesson_agent  ─┼→ approval ──yes──→ tools ──→ 回到同一个专家
+           ──schedule─→ schedule_agent┘        └──no───→ END（补一条"已取消"的 ToolMessage）
+           ──chitchat─→ END
+```
+
+- **分工**：三个专家各自只绑定本域工具（学员 3 个、课程 5 个、排课 3 个），减少误调用；supervisor 只做路由，不碰数据。
+- **安全边界**：`approval` 是**唯一**连到 `tools` 的节点。"写操作必须确认"由图的拓扑保证，而不是靠提示词求模型自觉。
+- **只读不打断**：查询类工具直接执行，教练体验最快。
+- **检查点**：`thread_id = coach_id:会话id`；默认内存检查点，`AGENT_CHECKPOINTER=postgres` 可跨重启恢复未完成的确认。
+- **日期上下文**：提示词注入"今天是 YYYY-MM-DD（周X）"。不注入时模型会反问"今天是几号"（实测），因为"明天/下周一"必须相对某一天解析。
+
+实测（DeepSeek `deepseek-flash`）：
+
+| 输入 | 结果 |
+|---|---|
+| "我明天有几节课？" | 正确解析明天日期，按时间列出 2 节课（含地点与状态），未触发确认 |
+| "给王芳建一节课，2026-12-10 上午9点到10点" | 弹出确认卡片（工具 + 参数），回 `no` 后数据库零变化 |
+| "你好" | 走 chitchat，不绑定任何工具 |
+
 ---
 
 ## 7. 排课模型（核心）

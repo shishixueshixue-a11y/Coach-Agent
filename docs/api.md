@@ -170,15 +170,33 @@ Base URL：`http://127.0.0.1:8000`（开发时前端走 Vite 代理 → `localho
 
 ---
 
-## 对话 🔜（Day 5-6）
+## 对话 ✅（Day 5）
 
 ### `POST /api/chat`
 
-Server-Sent Events，事件类型：`token`（流式文字）、`tool_call`（调用了什么工具）、`confirm_required`（见 design.md §6.1）、`done`、`error`。
+```jsonc
+// 请求（thread_id 可省略，省略则新建会话）
+{"message": "我明天有几节课？", "thread_id": "1:abc123"}
 
-### `POST /api/chat/resume` 🔜
+// 正常回复
+{"thread_id": "1:abc123", "status": "replied",
+ "reply": "明天（12-04，周五）共有 2 节课：…", "tool_calls": []}
 
-`{"thread_id": "...", "resume": "yes" | "no", "patch": {...}}`，恢复被 `interrupt()` 挂起的确认节点。
+// 写操作需要确认（此时工具尚未执行）
+{"thread_id": "1:abc123", "status": "confirm_required", "reply": null,
+ "interrupt": {"type": "confirm_required",
+               "summary": [{"tool": "create_lesson",
+                            "arguments": {"student_id": 2, "start_at": "2026-12-10 09:00",
+                                          "end_at": "2026-12-10 10:00", "duration_minutes": 60}}]}}
+```
+
+### `POST /api/chat/resume` ✅
+
+```jsonc
+{"thread_id": "1:abc123", "decision": "yes"}   // yes 执行 / no 取消
+```
+
+确认状态存在 LangGraph checkpointer 里，`AGENT_CHECKPOINTER=postgres` 时刷新页面、重启服务都还能续上。
 
 ---
 
