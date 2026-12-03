@@ -565,3 +565,32 @@ curl -s https://api.siliconflow.cn/v1/audio/speech \
 
 代码改动只有 3 个文件（`providers/asr/siliconflow.py`、`providers/tts/siliconflow.py`、`config.py` 加字段），Provider 工厂按 `ASR_PROVIDER` / `TTS_PROVIDER` 切，Mock 保留 —— 断网答辩仍能跑。
 
+### 12.10 模型广场里那 9 个语音模型怎么选
+
+我们的场景很窄：**教练对着手机说 5–30 秒中文短指令**（"明天几节课""把小王改到周四下午""这周给我排一下"），
+单说话人、可能有车内/路边噪声、下游还有 LLM 兜底理解。所以选型只看三条：**中文短句准不准、快不快、便不便宜**，多语言、说话人分离、情感识别全是无关项。
+
+| 模型 | 类型 | 要不要 | 理由 |
+|---|---|---|---|
+| **FunAudioLLM/SenseVoiceSmall** | ASR | ✅ **默认** | 234M 小模型，中文短句稳、延迟低、价格最低；纯转写不改写 |
+| **XingChenAGI/XingChenASR-V3.2-Ultra** | ASR | ⭕ 备选 | 官方标"中英 + 60 种方言混合、工业级降噪"，噪声大/带口音时换它 |
+| Qwen/Qwen3-ASR-1.7B | ASR | 🔬 A/B | 新模型、52 语言，1.7B 比 SenseVoice 大一个量级，延迟可能翻倍；只有前两个都不满意才试 |
+| XingChenAGI/Xing-Audio4.0-ASR-Preview | ASR | ❌ | **仅支持英文** |
+| XingChenAGI/XingChenASR-Diarize-V3.0 | ASR | ❌ | 说话人分离（会议场景），我们只有一个说话人，白花钱 |
+| XingChenAGI/XingChenGSR-V1.0 | ASR | ⚠️ 慎用 | 生成式识别会"语义改写"，把"周三晚上不排"改写成更通顺的话——排课指令一个字都不能变 |
+| **FunAudioLLM/CosyVoice2-0.5B** | TTS | ✅ **默认** | 中文自然、0.5B 快，`mp3` 直出，前端 `<audio>` 就能播 |
+| fnlp/MOSS-TTSD-v0.5 | TTS | ❌ | 双人对话剧本合成（播客场景），我们只需要单声道播报 |
+| FunAudioLLM/SenseVoiceSmall 旁的 fish-speech-1.5 | TTS | ⭕ 备选 | 音色多（alex/anna/bella…），CosyVoice 音色不合口味时换 |
+
+一句话：**ASR 用 SenseVoiceSmall，TTS 用 CosyVoice2-0.5B，其余不看**；噪声场景排课老出错再升 Ultra。
+
+**别只看榜单，用你自己的 20 条录音做 A/B**（半天，结论比官方描述可靠得多）：
+
+1. 录 20 条，覆盖真实分布：安静室内 6 条、车内 6 条、路边 6 条，另 2 条故意带口音/方言；
+   内容要包含最容易错的**人名、小区名、时间表达、车牌号**（"望京SOHO""周三晚上七点半""京A12345"）。
+2. 每个模型跑一遍，记四个数：**字错误率 CER**、**下游意图命中率**（转写文本喂给 Agent，工具是否调对）、
+   **P50/P95 延迟**、**单次成本**。
+3. 判决标准：CER < 10% 且意图命中率 ≥ 90% 就够用，取最便宜的那个；两个都过就选快的。
+4. 把模型名放 `.env`（`ASR_MODEL=`），换模型不改一行代码；A/B 结果回填到 W5 的评估报告里，答辩正好能讲。
+
+
