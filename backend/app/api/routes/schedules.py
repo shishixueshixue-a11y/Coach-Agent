@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_coach_id, get_db
@@ -46,19 +47,33 @@ def solve_schedule(
     )
 
 
+class ConfirmIn(BaseModel):
+    """确认方案时的选项。
+
+    auto_send=False（前端默认）：只生成课程与"待发送"通知，由教练逐人点发送；
+    auto_send=True：保持旧行为，确认即批量发送。
+    """
+
+    auto_send: bool = True
+
+
 @router.post("/{schedule_id}/confirm")
 def confirm_schedule_endpoint(
     schedule_id: int,
+    payload: ConfirmIn | None = None,
     db: Session = Depends(get_db),
     coach_id: int = Depends(get_current_coach_id),
 ) -> dict:
-    """教练确认排课方案：生成课程并批量发通知（Mock）。
+    """教练确认排课方案：生成课程，按需发通知。
 
     这是"教练确认之前不得发送任何通知"的落点，也是闭环的起点。
     """
     from app.scheduling.service import confirm_schedule
 
-    schedule, lessons, notifications = confirm_schedule(db, coach_id, schedule_id)
+    auto_send = payload.auto_send if payload is not None else True
+    schedule, lessons, notifications = confirm_schedule(
+        db, coach_id, schedule_id, auto_send=auto_send
+    )
     lesson_by_id = {lesson.id: lesson for lesson in lessons}
     base_url = get_settings().public_base_url.rstrip("/")
 

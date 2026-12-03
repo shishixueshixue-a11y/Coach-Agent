@@ -17,6 +17,7 @@ from app.services.notification_service import (
     confirm_by_lesson,
     create_and_send,
     list_for_lesson,
+    send_notification,
 )
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -49,6 +50,24 @@ def list_notifications(
     if lesson is None or lesson.coach_id != coach_id:
         raise NotFoundError(f"课程 {lesson_id} 不存在")
     return [_to_out(item) for item in list_for_lesson(db, lesson_id)]
+
+
+@router.post("/{notification_id}/send", response_model=NotificationOut)
+def send_one(
+    notification_id: int,
+    db: Session = Depends(get_db),
+    coach_id: int = Depends(get_current_coach_id),
+) -> NotificationOut:
+    """发送一条"待发送"的通知（确认方案时选了不自动发的场景）。
+
+    幂等：已经发过就直接返回，不会重复扣短信费。
+    """
+    notification = _owned(db, notification_id, coach_id)
+    if notification.sent_at is None:
+        send_notification(db, notification)
+    db.commit()
+    db.refresh(notification)
+    return _to_out(notification)
 
 
 @router.post("/{notification_id}/resend", response_model=NotificationOut)

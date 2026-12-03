@@ -120,7 +120,7 @@ async function solve() {
     if (data.status === 'infeasible') {
       ElMessage.warning('这组条件排不出来，请看下方原因')
     } else {
-      ElMessage.success('求解完成')
+      ElMessage.success('排课完成')
     }
   } catch (err) {
     ElMessage.error(errorText(err))
@@ -133,9 +133,12 @@ async function confirmSchedule() {
   if (!result.value) return
   confirming.value = true
   try {
-    const { data } = await api.post(`/schedules/${result.value.schedule_id}/confirm`)
+    // auto_send=false：只生成课程和"待发送"通知，由教练逐人点发送
+    const { data } = await api.post(`/schedules/${result.value.schedule_id}/confirm`, {
+      auto_send: false
+    })
     confirmInfo.value = data
-    ElMessage.success(`已生成 ${data.lessons_created} 节课并发出 ${data.notifications.length} 条通知`)
+    ElMessage.success(`已生成 ${data.lessons_created} 节课，逐人确认后发送通知`)
   } catch (err) {
     ElMessage.error(errorText(err))
   } finally {
@@ -214,12 +217,17 @@ async function mockConfirm(n) {
   }
 }
 
-async function resendNotification(n) {
+async function sendOrResend(n) {
   notiBusy.value = n.id
   try {
-    await api.post(`/notifications/${n.id}/resend`)
+    if (n.status === 'pending') {
+      await api.post(`/notifications/${n.id}/send`)
+      ElMessage.success('通知已发送')
+    } else {
+      await api.post(`/notifications/${n.id}/resend`)
+      ElMessage.success('已重新发送')
+    }
     await refreshNotification(n)
-    ElMessage.success('已重新发送')
   } catch (err) {
     ElMessage.error(errorText(err))
   } finally {
@@ -272,7 +280,7 @@ onMounted(loadStudents)
           </div>
 
           <el-button type="primary" size="large" class="solve-btn" :loading="solving" @click="solve">
-            开始求解
+            开始排课
           </el-button>
         </el-form>
       </div>
@@ -369,9 +377,9 @@ onMounted(loadStudents)
             />
 
             <div class="confirm-bar">
-              <span class="meta">确认后才会生成课程、才会给学员发通知</span>
+              <span class="meta">确认后生成课程，通知由下方逐人发送</span>
               <el-button type="primary" :loading="confirming" @click="confirmSchedule">
-                确认并发送通知
+                确认方案
               </el-button>
             </div>
           </div>
@@ -411,11 +419,11 @@ onMounted(loadStudents)
                 </button>
                 <button
                   type="button"
-                  class="mini"
-                  :disabled="notiBusy === n.id"
-                  @click="resendNotification(n)"
+                  class="mini mini-primary"
+                  :disabled="notiBusy === n.id || n.status === 'confirmed'"
+                  @click="sendOrResend(n)"
                 >
-                  重发
+                  {{ n.status === 'pending' ? '发送通知' : '重发' }}
                 </button>
               </div>
             </div>
@@ -627,6 +635,19 @@ onMounted(loadStudents)
 .mini:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* 主操作（发送通知）比复制/模拟更显眼 */
+.mini-primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.mini-primary:hover:not(:disabled) {
+  background: #2b2b2b;
+  border-color: #2b2b2b;
+  color: #fff;
 }
 
 .noti-hint {

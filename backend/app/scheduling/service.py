@@ -80,9 +80,12 @@ def lessons_of_schedule(db: Session, coach_id: int, schedule_id: int) -> list[Le
 
 
 def confirm_schedule(
-    db: Session, coach_id: int, schedule_id: int
+    db: Session, coach_id: int, schedule_id: int, *, auto_send: bool = True
 ) -> tuple[Schedule, list[Lesson], list[Notification]]:
-    """教练确认排课方案 → 生成课程 → 批量发通知。
+    """教练确认排课方案 → 生成课程 →（可选）批量发通知。
+
+    `auto_send=False` 时只生成"待发送"的通知记录，由前端逐人点「发送通知」——
+    教练可以先核对每个人的时间地点，再决定发给谁。
 
     这是"教练确认之前不得发送任何通知"的落点：求解阶段只写 schedules，
     所有 lessons 与 notifications 都在这里产生。
@@ -135,6 +138,11 @@ def confirm_schedule(
             )
 
     schedule.status = ScheduleStatus.APPLIED
-    notifications = [create_and_send(db, lesson) for lesson in lessons]
+    if auto_send:
+        notifications = [create_and_send(db, lesson) for lesson in lessons]
+    else:
+        from app.services.notification_service import create_notification
+
+        notifications = [create_notification(db, lesson) for lesson in lessons]
     db.commit()
     return schedule, lessons, notifications
