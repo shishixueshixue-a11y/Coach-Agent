@@ -2,8 +2,9 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errorText } from '../api/client'
-import { fmtDateTime, fmtTime } from '../utils/time'
+import { fmtTime } from '../utils/time'
 import AppIcon from '../components/AppIcon.vue'
+import ConversationSidebar from '../components/ConversationSidebar.vue'
 
 const messages = ref([
   {
@@ -20,8 +21,7 @@ const pending = ref(null)
 const listRef = ref(null)
 
 const conversations = ref([])
-const historyOpen = ref(false)
-const loadingHistory = ref(false)
+const drawerOpen = ref(false)
 
 const quickPrompts = ['我明天有几节课？', '帮我查一下学员', '给王芳建一节课，下周三上午 9 点到 10 点']
 
@@ -40,7 +40,7 @@ async function loadConversations() {
 }
 
 async function openConversation(id) {
-  loadingHistory.value = true
+  drawerOpen.value = false
   try {
     const { data } = await api.get(`/conversations/${id}`)
     conversationId.value = data.id
@@ -55,18 +55,17 @@ async function openConversation(id) {
     if (messages.value.length === 0) {
       messages.value = [{ role: 'assistant', content: '这个对话还没有内容。' }]
     }
-    historyOpen.value = false
     scrollToBottom()
   } catch (err) {
     ElMessage.error(errorText(err))
-  } finally {
-    loadingHistory.value = false
   }
 }
 
-async function openHistory() {
-  historyOpen.value = true
-  await loadConversations()
+function afterDelete(id) {
+  loadConversations()
+  if (String(id) === String(conversationId.value)) {
+    newSession()
+  }
 }
 
 function appendAssistant(data) {
@@ -141,6 +140,7 @@ async function decide(decision) {
 }
 
 function newSession() {
+  drawerOpen.value = false
   conversationId.value = null
   threadId.value = null
   pending.value = null
@@ -156,20 +156,27 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page chat-page">
+  <div class="chat-layout">
+    <aside class="side">
+      <ConversationSidebar
+        :conversations="conversations"
+        :active-id="conversationId"
+        @select="openConversation"
+        @new="newSession"
+        @deleted="afterDelete"
+      />
+    </aside>
+
     <section class="card chat">
       <header class="card-head chat-head">
         <div class="row">
+          <button class="mobile-history" type="button" title="历史对话" @click="drawerOpen = true">
+            <AppIcon name="calendar" :size="18" />
+          </button>
           <span class="card-title">对话</span>
           <span class="dot" :class="{ live: conversationId }" />
         </div>
-        <div class="head-actions">
-          <button class="ghost-btn" type="button" @click="openHistory">
-            <AppIcon name="calendar" :size="16" />
-            <span>历史</span>
-          </button>
-          <button class="ghost-btn" type="button" @click="newSession">新对话</button>
-        </div>
+        <span class="meta">{{ conversationId ? '已保存，可随时回来继续' : '新对话' }}</span>
       </header>
 
       <div ref="listRef" class="stream">
@@ -240,46 +247,65 @@ onMounted(async () => {
       </footer>
     </section>
 
-    <el-drawer v-model="historyOpen" direction="btt" size="58%" title="历史对话">
-      <div v-loading="loadingHistory" class="history">
-        <button
-          v-for="item in conversations"
-          :key="item.id"
-          type="button"
-          class="history-item"
-          :class="{ active: item.id === conversationId }"
-          @click="openConversation(item.id)"
-        >
-          <span class="history-title">{{ item.title }}</span>
-          <span class="meta">{{ fmtDateTime(item.last_message_at) }}</span>
-          <span class="meta count">{{ item.message_count }} 条</span>
-        </button>
-
-        <el-empty v-if="!loadingHistory && conversations.length === 0" description="还没有历史对话" />
-      </div>
+    <el-drawer
+      v-model="drawerOpen"
+      direction="ltr"
+      size="82%"
+      :with-header="false"
+      class="side-drawer"
+    >
+      <ConversationSidebar
+        :conversations="conversations"
+        :active-id="conversationId"
+        @select="openConversation"
+        @new="newSession"
+        @deleted="afterDelete"
+      />
     </el-drawer>
   </div>
 </template>
 
 <style scoped>
-.chat-page {
-  max-width: 760px;
+/* 侧边栏 + 主对话区：桌面双栏，窄屏单栏（侧栏收进抽屉） */
+.chat-layout {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  gap: 16px;
+  max-width: 1120px;
+  margin: 0 auto;
+  height: calc(100vh - var(--header-h) - 40px);
+  min-height: 520px;
+}
+
+.side {
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
 }
 
 .chat {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - var(--header-h) - 56px);
-  min-height: 420px;
+  height: 100%;
+  min-height: 0;
 }
 
 .chat-head {
   flex-shrink: 0;
 }
 
-.head-actions {
-  display: flex;
-  gap: 6px;
+.mobile-history {
+  display: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 10px;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  cursor: pointer;
 }
 
 .dot {
@@ -294,27 +320,9 @@ onMounted(async () => {
   background: var(--ok);
 }
 
-.ghost-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-}
-
-.ghost-btn:hover {
-  color: var(--ink);
-  border-color: var(--line-strong);
-}
-
 .stream {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 18px;
   background: var(--surface-2);
@@ -506,54 +514,25 @@ onMounted(async () => {
   text-align: center;
 }
 
-.history {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
+/* 窄屏：侧栏收进左侧抽屉，主区占满 */
+@media (max-width: 900px) {
+  .chat-layout {
+    grid-template-columns: 1fr;
+    height: calc(100vh - var(--header-h) - 24px);
+  }
 
-.history-item {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  grid-template-areas:
-    'title time'
-    'count count';
-  gap: 2px 10px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s;
-}
+  .side {
+    display: none;
+  }
 
-.history-item:hover {
-  background: var(--surface-2);
+  .mobile-history {
+    display: grid;
+  }
 }
+</style>
 
-.history-item.active {
-  border-color: var(--line);
-  background: var(--surface-2);
-}
-
-.history-title {
-  grid-area: title;
-  font-size: 14px;
-  font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-item .meta:first-of-type {
-  grid-area: time;
-  font-size: 11px;
-  text-align: right;
-}
-
-.count {
-  grid-area: count;
-  font-size: 11px;
+<style>
+.side-drawer .el-drawer__body {
+  padding: 0;
 }
 </style>
