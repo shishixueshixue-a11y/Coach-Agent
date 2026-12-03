@@ -38,6 +38,20 @@ class StudentSpec:
     name: str
     duration: int
     availability: dict | None = None
+    # 学员"偏好星期"（1=周一…7=周日）。与 availability 的硬性可上课日取交集；
+    # 两者都为空表示不限。
+    preferred_weekdays: list[int] | None = None
+
+
+def effective_allowed_days(spec: StudentSpec) -> set[int] | None:
+    """把「硬性可上课日」和「偏好星期」合起来：有交集就用交集，否则空集。"""
+    hard = allowed_weekdays(spec.availability)
+    pref = {int(d) for d in (spec.preferred_weekdays or [])} or None
+    if hard is None:
+        return pref
+    if pref is None:
+        return hard
+    return hard & pref
 
 
 @dataclass
@@ -95,7 +109,7 @@ def precheck(
                 )
             )
 
-        allowed = allowed_weekdays(spec.availability)
+        allowed = effective_allowed_days(spec)
         usable_days = [day for day in days if allowed is None or day.isoweekday() in allowed]
         if not usable_days:
             reasons.append(
@@ -164,7 +178,7 @@ def build_model(
     full_weeks = {key for key, week_days in weeks.items() if len(week_days) == 7}
 
     for si, spec in enumerate(students):
-        allowed = allowed_weekdays(spec.availability)
+        allowed = effective_allowed_days(spec)
         window = availability_window(spec.availability)
         lower_abs, upper_abs = window if window else (work_start_minute, work_end_minute)
         lower = max(0, lower_abs - work_start_minute)
@@ -198,13 +212,26 @@ def build_model(
                 model.Add(late == 0).OnlyEnforceIf(busy.Not())
                 penalty_terms.extend([early, late])
 
-        for week_key, week_days in weeks.items():
-            lessons_this_week = sum(y[(si, d)] for d in week_days)
-            if week_key in full_weeks:
-                # 手册："每名学员每周默认 1 次"——整周内必须排够，不是"最多"
-                model.Add(lessons_this_week == weekly_freq)
+        if not full_weeks:
+            # 周期不足一整周（比如只排 3 天）：把整个周期当成"一周"，
+            # 必须排够 min(freq, 可上课天数) 节。
+            # 早期写成"零碎周只给上限"，于是最小化通勤的最优解就是"一节都不排"。
+            usable = [
+                d for d in range(n_days) if allowed is None or days[d].isoweekday() in allowed
+            ]
+            target = min(weekly_freq, len(usable))
+            if target > 0:
+                model.Add(sum(y[(si, d)] for d in range(n_days)) == target)
             else:
-                model.Add(lessons_this_week <= weekly_freq)
+                model.Add(sum(y[(si, d)] for d in range(n_days)) == 0)
+        else:
+            for week_key, week_days in weeks.items():
+                lessons_this_week = sum(y[(si, d)] for d in week_days)
+                if week_key in full_weeks:
+                    # 手册："每名学员每周默认 1 次"——整周内必须排够，不是"最多"
+                    model.Add(lessons_this_week == weekly_freq)
+                else:
+                    model.Add(lessons_this_week <= weekly_freq)
 
     # H7：每日教学分钟数上限（不含通勤）。
     # "每人每天最多 1 节"由 y 是 BoolVar 天然保证，不需要额外约束。

@@ -104,7 +104,9 @@ def test_adjust_minutes_writes_audit(db: Session, coach: Coach) -> None:
     with pytest.raises(ValidationError):
         service.adjust_minutes(coach.id, student.id, driving_delta=-100, reason="扣回去")
 
+
 # ---------------- 星期偏好 ----------------
+
 
 def test_preferred_weekdays_normalized_on_create(db, coach) -> None:
     student = StudentService(db).create(

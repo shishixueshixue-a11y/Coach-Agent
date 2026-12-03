@@ -164,3 +164,49 @@ def test_invalid_request_rejected(db: Session, coach) -> None:
                 student_ids=[1],
             ),
         )
+
+
+# ---------------- 学员偏好：星期与短窗口 ----------------
+
+from app.scheduling.model import (  # noqa: E402
+    StudentSpec,
+    effective_allowed_days,
+    precheck,
+)
+from app.scheduling.timeutil import date_range  # noqa: E402
+
+
+def test_effective_allowed_days_intersects_availability_and_preference() -> None:
+    spec = StudentSpec(
+        id=1,
+        name="小西",
+        duration=90,
+        availability={"allowed_days": [1, 2, 3, 4, 5]},
+        preferred_weekdays=[1, 3, 5, 7],
+    )
+    assert effective_allowed_days(spec) == {1, 3, 5}
+
+
+def test_effective_allowed_days_prefers_explicit_preference_when_no_hard_rule() -> None:
+    spec = StudentSpec(id=1, name="小西", duration=90, preferred_weekdays=[2, 4])
+    assert effective_allowed_days(spec) == {2, 4}
+
+
+def test_precheck_rejects_empty_intersection() -> None:
+    days = date_range(date(2026, 12, 7), date(2026, 12, 13))
+    spec = StudentSpec(
+        id=1,
+        name="小西",
+        duration=90,
+        availability={"allowed_days": [1, 2]},
+        preferred_weekdays=[5, 6],
+    )
+    problems = precheck(
+        [spec],
+        days,
+        weekly_freq=1,
+        daily_max_minutes=480,
+        work_start_minute=480,
+        work_end_minute=1200,
+    )
+    assert any("没有交集" in p.reason for p in problems)

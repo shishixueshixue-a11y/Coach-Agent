@@ -24,3 +24,11 @@ class VisionProvider(Protocol):
     def extract_address(self, image_bytes: bytes, *, filename: str = "") -> str:
         """从图片中提取地址文本；提取不到就抛 VisionError。"""
         ...
+
+    def extract_student(self, image_bytes: bytes, *, filename: str = "") -> dict:
+        """从纸质资料（登记表/驾驶证/名片）里抽取学员字段。
+
+        返回 {"name", "phone", "address", "note"}；读不到的字段是空字符串。
+        模型抽错也不要在这里改数据——确认由教练在页面上做。
+        """
+        ...

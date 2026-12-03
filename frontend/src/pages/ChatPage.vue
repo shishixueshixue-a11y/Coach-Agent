@@ -31,6 +31,8 @@ const ocrSaving = ref(false)
 const ocrTarget = ref(null)
 const chatStudents = ref([])
 const ocrForm = ref({ name: '', phone: '', address: '', lng: null, lat: null })
+const ocrMode = ref('address') // address=地址截图 / paper=纸质资料
+const paperInput = ref(null)
 
 // 语音：点麦克风开始/结束录音，识别完把文字填进输入框
 const recording = ref(false)
@@ -356,7 +358,39 @@ async function onImage(event) {
     const form = new FormData()
     form.append('file', file)
     const { data } = await api.post('/vision/extract-address', form)
+    ocrMode.value = 'address'
     ocrForm.value = { name: '', phone: '', address: data.address, lng: data.lng, lat: data.lat }
+    ocrTarget.value = null
+    if (chatStudents.value.length === 0) await loadChatStudents()
+    ocrVisible.value = true
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    imageBusy.value = false
+  }
+}
+
+function pickPaper() {
+  paperInput.value?.click()
+}
+
+async function onPaper(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  imageBusy.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const { data } = await api.post('/vision/extract-student', form)
+    ocrMode.value = 'paper'
+    ocrForm.value = {
+      name: data.name || '',
+      phone: data.phone || '',
+      address: data.address || '',
+      lng: data.lng,
+      lat: data.lat
+    }
     ocrTarget.value = null
     if (chatStudents.value.length === 0) await loadChatStudents()
     ocrVisible.value = true
@@ -552,6 +586,17 @@ onBeforeUnmount(() => {
             </button>
             <input ref="imageInput" type="file" accept="image/*" hidden @change="onImage" />
 
+            <button
+              class="mic-btn"
+              type="button"
+              :disabled="imageBusy || sending"
+              title="拍纸质资料建档"
+              @click="pickPaper"
+            >
+              <AppIcon name="document" :size="18" />
+            </button>
+            <input ref="paperInput" type="file" accept="image/*" hidden @change="onPaper" />
+
             <el-input
               v-model="input"
               class="pill-input"
@@ -590,9 +635,15 @@ onBeforeUnmount(() => {
       />
     </el-drawer>
 
-    <el-dialog v-model="ocrVisible" title="图片识别结果" width="380px" align-center>
+    <el-dialog v-model="ocrVisible" :title="ocrMode === 'paper' ? '纸质资料识别' : '地址截图识别'" width="380px" align-center>
       <div class="ocr-body">
-        <p class="meta">已从图片中识别出地址，可以直接建档，或更新到已有学员。</p>
+        <p class="meta">
+          {{
+            ocrMode === 'paper'
+              ? '已从纸质资料中抽取字段，核对后再建档（识别结果不会自动入库）。'
+              : '已从图片中识别出地址，可以直接建档，或更新到已有学员。'
+          }}
+        </p>
 
         <div class="ocr-field">
           <label>地址</label>

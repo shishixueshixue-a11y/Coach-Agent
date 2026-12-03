@@ -21,3 +21,13 @@ class MockVisionProvider:
         if not image_bytes:
             raise VisionError("图片为空")
         return self.address
+
+    def extract_student(self, image_bytes: bytes, *, filename: str = "") -> dict:
+        if not image_bytes:
+            raise VisionError("图片为空")
+        return {
+            "name": "张三",
+            "phone": "13800138000",
+            "address": self.address,
+            "note": "Mock 识别结果，仅用于跑通链路",
+        }

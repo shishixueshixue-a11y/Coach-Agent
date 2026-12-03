@@ -39,6 +39,7 @@ def build_specs(students: list[Student], default_duration: int) -> list[StudentS
                 name=student.name,
                 duration=duration,
                 availability=student.availability,
+                preferred_weekdays=student.preferred_weekdays,
             )
         )
     return specs
