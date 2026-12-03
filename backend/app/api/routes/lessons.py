@@ -39,6 +39,8 @@ def create_lesson(
 @router.get("", response_model=list[LessonOut])
 def list_lessons(
     day: date_type | None = Query(None, alias="date", description="按日期筛，如 2026-12-01"),
+    date_from: date_type | None = Query(None, description="范围起点（含），月视图用"),
+    date_to: date_type | None = Query(None, description="范围终点（含），月视图用"),
     student_id: int | None = None,
     status: str | None = None,
     limit: int = Query(100, ge=1, le=500),
@@ -49,6 +51,8 @@ def list_lessons(
     return LessonService(db).search(
         coach_id,
         day=day,
+        date_from=date_from,
+        date_to=date_to,
         student_id=student_id,
         status=status,
         limit=limit,

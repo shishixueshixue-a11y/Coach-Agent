@@ -1,94 +1,471 @@
 <script setup>
-import { onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorText } from '../api/client'
-import { fmtDay, fmtTime, todayISO } from '../utils/time'
+import { fmtTime, todayISO } from '../utils/time'
 
-const day = ref(todayISO())
-const lessons = ref([])
-const loading = ref(false)
+/**
+ * 日历（月视图）+ 当天详情。
+ * - 格子只放"时间 + 姓名"，状态用左侧小圆点表示，保持简洁；
+ * - 点任意一天 → 下钻看当天详情，可新增 / 改时间 / 删除；
+ * - 任何改动都会同时刷新月视图与详情，两边不会出现"改完这里没变"。
+ */
 
-const statusMap = {
-  pending: { label: '待确认', type: 'warning' },
-  confirmed: { label: '学生已确认', type: 'success' },
-  completed: { label: '已完成', type: 'info' },
-  cancelled: { label: '已取消', type: 'danger' }
+const today = todayISO()
+const cursor = ref(new Date(`${today}T00:00:00+08:00`)) // 当前月
+const selectedDay = ref(today)
+
+const monthLessons = ref([])
+const dayLessons = ref([])
+const loadingMonth = ref(false)
+const loadingDay = ref(false)
+const students = ref([])
+
+const STATUS = {
+  pending: { label: '待确认', cls: 'pending' },
+  confirmed: { label: '已确认', cls: 'confirmed' },
+  completed: { label: '已完成', cls: 'completed' },
+  cancelled: { label: '已取消', cls: 'cancelled' }
 }
 
-async function load() {
-  loading.value = true
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
+
+const pad = (n) => String(n).padStart(2, '0')
+const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+
+const monthLabel = computed(() => {
+  const d = cursor.value
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`
+})
+
+const monthStart = computed(() => {
+  const d = cursor.value
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-01`
+})
+
+const monthEnd = computed(() => {
+  const d = cursor.value
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0)
+  return toISO(last)
+})
+
+const byDay = computed(() => {
+  const map = {}
+  monthLessons.value.forEach((l) => {
+    if (!map[l.date]) map[l.date] = []
+    map[l.date].push(l)
+  })
+  return map
+})
+
+const cells = computed(() => {
+  const first = new Date(cursor.value.getFullYear(), cursor.value.getMonth(), 1)
+  const offset = (first.getDay() + 6) % 7 // 周一开头
+  const start = new Date(first)
+  start.setDate(1 - offset)
+  const list = []
+  for (let i = 0; i < 42; i += 1) {
+    const d = new Date(start)
+    d.setDate(start.getDate() + i)
+    const iso = toISO(d)
+    list.push({
+      iso,
+      day: d.getDate(),
+      inMonth: d.getMonth() === first.getMonth(),
+      isToday: iso === today,
+      isSelected: iso === selectedDay.value,
+      lessons: byDay.value[iso] || []
+    })
+  }
+  return list
+})
+
+const dayTitle = computed(() => {
+  const d = new Date(`${selectedDay.value}T00:00:00+08:00`)
+  const week = '日一二三四五六'[d.getDay()]
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${week}`
+})
+
+const daySummary = computed(() => {
+  const list = dayLessons.value.filter((l) => l.type === 'lesson' && l.status !== 'cancelled')
+  const minutes = list.reduce((sum, l) => sum + l.duration_minutes, 0)
+  return { count: list.length, minutes }
+})
+
+async function loadMonth() {
+  loadingMonth.value = true
   try {
-    const { data } = await api.get('/lessons', { params: { date: day.value } })
-    lessons.value = data
+    const { data } = await api.get('/lessons', {
+      params: { date_from: monthStart.value, date_to: monthEnd.value, limit: 500 }
+    })
+    // 删除是软删（status=cancelled），日历上不再显示，历史仍留在库里
+    monthLessons.value = data.filter((l) => l.status !== 'cancelled')
   } catch (err) {
     ElMessage.error(errorText(err))
   } finally {
-    loading.value = false
+    loadingMonth.value = false
   }
 }
 
-function shiftDay(delta) {
-  const d = new Date(`${day.value}T00:00:00+08:00`)
-  d.setDate(d.getDate() + delta)
-  day.value = d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
-  load()
+async function loadDay() {
+  loadingDay.value = true
+  try {
+    const { data } = await api.get('/lessons', { params: { date: selectedDay.value } })
+    dayLessons.value = data.filter((l) => l.status !== 'cancelled')
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    loadingDay.value = false
+  }
 }
 
-const lessonsOnly = () => lessons.value.filter((l) => l.type === 'lesson').length
-const totalMinutes = () => lessons.value.reduce((sum, l) => sum + (l.type === 'lesson' ? l.duration_minutes : 0), 0)
+async function reloadAll() {
+  await Promise.all([loadMonth(), loadDay()])
+}
 
-onMounted(load)
+function pickDay(cell) {
+  selectedDay.value = cell.iso
+  if (!cell.inMonth) {
+    cursor.value = new Date(`${cell.iso}T00:00:00+08:00`)
+    loadMonth()
+  }
+  loadDay()
+}
+
+function shiftMonth(delta) {
+  const d = new Date(cursor.value)
+  d.setMonth(d.getMonth() + delta)
+  cursor.value = d
+  selectedDay.value = toISO(new Date(d.getFullYear(), d.getMonth(), 1))
+  reloadAll()
+}
+
+function goToday() {
+  cursor.value = new Date(`${today}T00:00:00+08:00`)
+  selectedDay.value = today
+  reloadAll()
+}
+
+function shiftDay(delta) {
+  const d = new Date(`${selectedDay.value}T00:00:00+08:00`)
+  d.setDate(d.getDate() + delta)
+  selectedDay.value = toISO(d)
+  cursor.value = new Date(`${selectedDay.value}T00:00:00+08:00`)
+  reloadAll()
+}
+
+// ---------------- 时间计算 ----------------
+function addMinutes(hhmm, minutes) {
+  const [h, m] = hhmm.split(':').map(Number)
+  const total = h * 60 + m + minutes
+  const dayShift = Math.floor(total / 1440)
+  const rest = ((total % 1440) + 1440) % 1440
+  return {
+    hhmm: `${pad(Math.floor(rest / 60))}:${pad(rest % 60)}`,
+    dayShift
+  }
+}
+
+function toISOString(dayISO, hhmm, dayShift = 0) {
+  const [h, m] = hhmm.split(':').map(Number)
+  const d = new Date(`${dayISO}T00:00:00+08:00`)
+  d.setDate(d.getDate() + dayShift)
+  d.setHours(h, m, 0, 0)
+  // 跨天时要落到第二天；统一带 +08:00，后端按 aware datetime 校验
+  return `${toISO(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:00+08:00`
+}
+
+// ---------------- 改时间 ----------------
+const editVisible = ref(false)
+const editSaving = ref(false)
+const editForm = ref({ id: null, name: '', day: '', start: '09:00', duration: 90 })
+
+const editEndPreview = computed(() => {
+  const { hhmm, dayShift } = addMinutes(editForm.value.start, editForm.value.duration)
+  return dayShift > 0 ? `${hhmm}（次日）` : hhmm
+})
+
+function openEdit(lesson) {
+  editForm.value = {
+    id: lesson.id,
+    name: lesson.student_name || '个人事务',
+    day: lesson.date,
+    start: fmtTime(lesson.start_at),
+    duration: lesson.duration_minutes
+  }
+  editVisible.value = true
+}
+
+async function saveEdit() {
+  const { id, day, start, duration } = editForm.value
+  const { dayShift } = addMinutes(start, duration)
+  editSaving.value = true
+  try {
+    await api.patch(`/lessons/${id}`, {
+      start_at: toISOString(day, start, 0),
+      end_at: toISOString(day, addMinutes(start, duration).hhmm, dayShift),
+      duration_minutes: duration
+    })
+    editVisible.value = false
+    ElMessage.success('时间已更新')
+    await reloadAll()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    editSaving.value = false
+  }
+}
+
+// ---------------- 删除 ----------------
+async function removeLesson(lesson) {
+  const label = `${fmtTime(lesson.start_at)} ${lesson.student_name || '个人事务'}`
+  try {
+    await ElMessageBox.confirm(`确定删除「${label}」这节课吗？删除后不可恢复。`, '删除课程', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    // 已确认的课程需要显式 force，避免误删
+    await api.delete(`/lessons/${lesson.id}`, {
+      params: { force: lesson.status === 'confirmed' }
+    })
+    ElMessage.success('已删除')
+    await reloadAll()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  }
+}
+
+// ---------------- 新增（手动排课）----------------
+const createVisible = ref(false)
+const createSaving = ref(false)
+const createForm = ref({ student_id: null, start: '09:00', duration: 90, address: '' })
+
+const createEndPreview = computed(() => {
+  const { hhmm, dayShift } = addMinutes(createForm.value.start, createForm.value.duration)
+  return dayShift > 0 ? `${hhmm}（次日）` : hhmm
+})
+
+async function loadStudents() {
+  try {
+    const { data } = await api.get('/students', { params: { limit: 200 } })
+    students.value = data
+  } catch {
+    students.value = []
+  }
+}
+
+function openCreate() {
+  createForm.value = { student_id: null, start: '09:00', duration: 90, address: '' }
+  createVisible.value = true
+  if (students.value.length === 0) loadStudents()
+}
+
+function onStudentChange(id) {
+  const s = students.value.find((x) => x.id === id)
+  if (s) createForm.value.address = s.address || ''
+}
+
+async function saveCreate() {
+  const { student_id: studentId, start, duration, address } = createForm.value
+  if (!studentId) {
+    ElMessage.warning('请选择学员')
+    return
+  }
+  const student = students.value.find((x) => x.id === studentId)
+  const { hhmm, dayShift } = addMinutes(start, duration)
+  createSaving.value = true
+  try {
+    await api.post('/lessons', {
+      student_id: studentId,
+      type: 'lesson',
+      start_at: toISOString(selectedDay.value, start, 0),
+      end_at: toISOString(selectedDay.value, hhmm, dayShift),
+      duration_minutes: duration,
+      address: address || student?.address || null,
+      lng: student?.lng ?? null,
+      lat: student?.lat ?? null
+    })
+    createVisible.value = false
+    ElMessage.success('已排课')
+    await reloadAll()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    createSaving.value = false
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([loadMonth(), loadDay(), loadStudents()])
+})
 </script>
 
 <template>
   <div class="page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>我的日历</span>
-          <div class="actions">
-            <el-button size="small" @click="shiftDay(-1)">前一天</el-button>
-            <el-date-picker
-              v-model="day"
-              type="date"
-              value-format="YYYY-MM-DD"
-              :clearable="false"
-              style="width: 150px"
-              @change="load"
-            />
-            <el-button size="small" @click="shiftDay(1)">后一天</el-button>
-          </div>
+    <section class="card">
+      <header class="cal-head">
+        <div class="row">
+          <button class="nav-btn" type="button" title="上个月" @click="shiftMonth(-1)">‹</button>
+          <span class="cal-title">{{ monthLabel }}</span>
+          <button class="nav-btn" type="button" title="下个月" @click="shiftMonth(1)">›</button>
+          <button class="today-btn" type="button" @click="goToday">今天</button>
         </div>
-      </template>
+        <span class="meta">点某一天查看详情，可改时间或删除</span>
+      </header>
 
-      <div class="summary">
-        <span>{{ fmtDay(`${day}T00:00:00+08:00`) }}</span>
-        <el-tag type="info" size="small">课程 {{ lessonsOnly() }} 节</el-tag>
-        <el-tag type="info" size="small">教学 {{ totalMinutes() }} 分钟</el-tag>
+      <div class="weekdays">
+        <span v-for="w in WEEKDAYS" :key="w">周{{ w }}</span>
       </div>
 
-      <el-table v-loading="loading" :data="lessons" stripe style="width: 100%">
-        <el-table-column label="时间" width="140">
-          <template #default="{ row }">{{ fmtTime(row.start_at) }} - {{ fmtTime(row.end_at) }}</template>
-        </el-table-column>
-        <el-table-column label="内容" width="120">
-          <template #default="{ row }">{{ row.type === 'event' ? '个人事务' : '驾驶课' }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="130">
-          <template #default="{ row }">
-            <el-tag :type="statusMap[row.status]?.type" size="small">
-              {{ statusMap[row.status]?.label || row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="address" label="地点" min-width="220" show-overflow-tooltip />
-        <el-table-column label="时长" width="90">
-          <template #default="{ row }">{{ row.duration_minutes }} 分钟</template>
-        </el-table-column>
-      </el-table>
+      <div class="grid" :class="{ loading: loadingMonth }">
+        <button
+          v-for="cell in cells"
+          :key="cell.iso"
+          type="button"
+          class="cell"
+          :class="{ dim: !cell.inMonth, today: cell.isToday, selected: cell.isSelected }"
+          @click="pickDay(cell)"
+        >
+          <span class="day-num">{{ cell.day }}</span>
+          <span class="chips">
+            <span
+              v-for="l in cell.lessons.slice(0, 2)"
+              :key="l.id"
+              class="chip"
+              :class="STATUS[l.status]?.cls"
+            >
+              <i class="dot" />
+              <span class="chip-time">{{ fmtTime(l.start_at) }}</span>
+              <span class="chip-name">{{ l.student_name || '事务' }}</span>
+            </span>
+            <span v-if="cell.lessons.length > 2" class="more">+{{ cell.lessons.length - 2 }}</span>
+          </span>
+        </button>
+      </div>
+    </section>
 
-      <el-empty v-if="!loading && lessons.length === 0" description="这天没有安排" />
-    </el-card>
+    <section class="card detail">
+      <header class="detail-head">
+        <div>
+          <span class="detail-title">{{ dayTitle }}</span>
+          <span class="meta">
+            {{ daySummary.count }} 节课 · 教学 {{ daySummary.minutes }} 分钟
+          </span>
+        </div>
+        <div class="detail-actions">
+          <button class="mini" type="button" @click="shiftDay(-1)">前一天</button>
+          <button class="mini" type="button" @click="shiftDay(1)">后一天</button>
+          <button class="mini mini-primary" type="button" @click="openCreate">＋ 手动排课</button>
+        </div>
+      </header>
+
+      <div v-if="dayLessons.length === 0" class="empty">
+        <span class="meta">{{ loadingDay ? '加载中…' : '这天还没有安排' }}</span>
+      </div>
+
+      <ul v-else class="day-list">
+        <li v-for="l in dayLessons" :key="l.id" class="day-row">
+          <div class="time-col">
+            <span class="time">{{ fmtTime(l.start_at) }}</span>
+            <span class="meta">{{ fmtTime(l.end_at) }}</span>
+          </div>
+          <div class="info-col">
+            <span class="name">{{ l.student_name || '个人事务' }}</span>
+            <span class="meta ellipsis">{{ l.address || '地点待定' }}</span>
+          </div>
+          <span class="badge" :class="STATUS[l.status]?.cls">
+            {{ STATUS[l.status]?.label || l.status }}
+          </span>
+          <div class="ops">
+            <button class="mini" type="button" @click="openEdit(l)">改时间</button>
+            <button class="mini danger" type="button" @click="removeLesson(l)">删除</button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <!-- 改时间：时分滚动选择器 -->
+    <el-dialog v-model="editVisible" title="修改上课时间" width="360px" align-center>
+      <div class="dialog-body">
+        <p class="meta">{{ editForm.name }} · {{ editForm.day }}</p>
+        <div class="field">
+          <label>开始时间</label>
+          <el-time-picker
+            v-model="editForm.start"
+            format="HH:mm"
+            value-format="HH:mm"
+            :clearable="false"
+            arrow-control
+            placeholder="选择时分"
+          />
+        </div>
+        <div class="field">
+          <label>时长</label>
+          <el-radio-group v-model="editForm.duration">
+            <el-radio-button :value="60">60 分钟</el-radio-button>
+            <el-radio-button :value="90">90 分钟</el-radio-button>
+            <el-radio-button :value="120">120 分钟</el-radio-button>
+          </el-radio-group>
+        </div>
+        <p class="meta">结束时间：{{ editEndPreview }}</p>
+      </div>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editSaving" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 手动排课 -->
+    <el-dialog v-model="createVisible" title="手动排课" width="380px" align-center>
+      <div class="dialog-body">
+        <p class="meta">{{ selectedDay }}</p>
+        <div class="field">
+          <label>学员</label>
+          <el-select
+            v-model="createForm.student_id"
+            placeholder="选择学员"
+            filterable
+            style="width: 100%"
+            @change="onStudentChange"
+          >
+            <el-option v-for="s in students" :key="s.id" :label="s.name" :value="s.id" />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>开始时间</label>
+          <el-time-picker
+            v-model="createForm.start"
+            format="HH:mm"
+            value-format="HH:mm"
+            :clearable="false"
+            arrow-control
+            placeholder="选择时分"
+          />
+        </div>
+        <div class="field">
+          <label>时长</label>
+          <el-radio-group v-model="createForm.duration">
+            <el-radio-button :value="60">60</el-radio-button>
+            <el-radio-button :value="90">90</el-radio-button>
+            <el-radio-button :value="120">120</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="field">
+          <label>地点</label>
+          <el-input v-model="createForm.address" placeholder="默认用学员地址" />
+        </div>
+        <p class="meta">结束时间：{{ createEndPreview }}</p>
+      </div>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="createSaving" @click="saveCreate">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -96,25 +473,366 @@ onMounted(load)
 .page {
   max-width: 1080px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.card-header {
+.cal-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-}
-
-.actions {
-  display: flex;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
   gap: 8px;
-  align-items: center;
 }
 
-.summary {
+.row {
   display: flex;
-  gap: 12px;
   align-items: center;
-  margin-bottom: 12px;
+  gap: 6px;
+}
+
+.cal-title {
   font-weight: 600;
+  font-size: 15px;
+  min-width: 110px;
+  text-align: center;
+}
+
+.nav-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nav-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.today-btn {
+  margin-left: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.today-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  padding: 8px 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+}
+
+.grid.loading {
+  opacity: 0.6;
+}
+
+.cell {
+  min-height: 96px;
+  padding: 6px 6px 8px;
+  border: 0;
+  background: var(--surface);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.cell:hover {
+  background: var(--surface-2);
+}
+
+.cell.dim {
+  background: #fbfbf9;
+}
+
+.cell.dim .day-num {
+  color: var(--muted);
+}
+
+.cell.today .day-num {
+  background: var(--ink);
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.cell.selected {
+  box-shadow: inset 0 0 0 2px var(--ink);
+  border-radius: 6px;
+}
+
+.day-num {
+  font-size: 12px;
+  color: var(--ink-2);
+  align-self: flex-start;
+}
+
+.chips {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  background: var(--muted);
+}
+
+.chip.pending .dot {
+  background: #d99a2b;
+}
+
+.chip.confirmed .dot {
+  background: #1d8a4f;
+}
+
+.chip.completed .dot {
+  background: #8a8a80;
+}
+
+.chip.cancelled .dot {
+  background: #c0392b;
+}
+
+.chip-time {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip-name {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.more {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.detail {
+  padding-bottom: 4px;
+}
+
+.detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.detail-title {
+  font-weight: 600;
+  margin-right: 10px;
+}
+
+.detail-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mini {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background-color 0.15s;
+}
+
+.mini:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.mini-primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.mini-primary:hover {
+  background: #2b2b2b;
+  border-color: #2b2b2b;
+  color: #fff;
+}
+
+.mini.danger:hover {
+  color: var(--danger);
+  border-color: #e7c3bf;
+  background: #fdf3f2;
+}
+
+.day-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.day-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.day-row:first-child {
+  border-top: 0;
+}
+
+.time-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 52px;
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+
+.info-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  flex: 0 0 auto;
+}
+
+.badge.pending {
+  border-color: #ecd9b0;
+  background: #fdf6e6;
+  color: #8a6218;
+}
+
+.badge.confirmed {
+  border-color: #c8e3d3;
+  background: #edf7f1;
+  color: #1d7a4c;
+}
+
+.badge.cancelled {
+  border-color: #f0d3d0;
+  background: #fdf3f2;
+  color: var(--danger);
+}
+
+.ops {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.empty {
+  padding: 28px 16px;
+  text-align: center;
+}
+
+.dialog-body .field {
+  margin-bottom: 12px;
+}
+
+.dialog-body label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .cell {
+    min-height: 78px;
+    padding: 4px;
+  }
+
+  .chip-name {
+    display: none;
+  }
+
+  .chip-time {
+    font-size: 10px;
+  }
+
+  .weekdays {
+    font-size: 11px;
+  }
 }
 </style>

@@ -93,5 +93,10 @@ class Lesson(TimestampMixin, Base):
         Index("ix_lessons_student", "student_id"),
     )
 
+    @property
+    def student_name(self) -> str | None:
+        """日历/列表直接显示学员名，不用前端再查一次学员表。"""
+        return self.student.name if self.student is not None else None
+
     def __repr__(self) -> str:  # pragma: no cover - 调试用
         return f"<Lesson id={self.id} {self.date} {self.status}>"

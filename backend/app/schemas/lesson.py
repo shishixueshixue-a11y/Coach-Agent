@@ -39,6 +39,7 @@ class LessonOut(BaseModel):
     id: int
     coach_id: int
     student_id: int | None
+    student_name: str | None = None
     type: str
     date: date_type
     start_at: datetime

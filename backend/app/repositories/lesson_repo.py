@@ -41,6 +41,8 @@ class LessonRepository:
         coach_id: int,
         *,
         day: date_type | None = None,
+        date_from: date_type | None = None,
+        date_to: date_type | None = None,
         student_id: int | None = None,
         status: str | None = None,
         limit: int = 100,
@@ -49,6 +51,10 @@ class LessonRepository:
         stmt = select(Lesson).where(Lesson.coach_id == coach_id)
         if day is not None:
             stmt = stmt.where(Lesson.date == day)
+        if date_from is not None:
+            stmt = stmt.where(Lesson.date >= date_from)
+        if date_to is not None:
+            stmt = stmt.where(Lesson.date <= date_to)
         if student_id is not None:
             stmt = stmt.where(Lesson.student_id == student_id)
         if status is not None:
