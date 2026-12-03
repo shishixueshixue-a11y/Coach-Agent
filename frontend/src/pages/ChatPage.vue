@@ -35,7 +35,10 @@ let recTicker = null
 
 // TTS：server = 走后端合成，client = 浏览器 speechSynthesis
 const ttsMode = ref('client')
-const speaking = ref(false)
+const activeMsg = ref(null) // 正在朗读的那条消息（用于显示暂停按钮）
+const paused = ref(false)
+let audioEl = null
+let audioUrl = ''
 
 const quickPrompts = ['我明天有几节课？', '帮我查一下学员', '给王芳建一节课，下周三上午 9 点到 10 点']
 
@@ -55,6 +58,7 @@ async function loadConversations() {
 
 async function openConversation(id) {
   drawerOpen.value = false
+  stopSpeak()
   try {
     const { data } = await api.get(`/conversations/${id}`)
     conversationId.value = data.id
@@ -155,6 +159,7 @@ async function decide(decision) {
 
 function newSession() {
   drawerOpen.value = false
+  stopSpeak()
   conversationId.value = null
   threadId.value = null
   pending.value = null
@@ -230,44 +235,94 @@ async function toggleRecord() {
   }, 60000)
 }
 
-async function speak(text) {
-  const content = String(text || '').trim()
-  if (!content || speaking.value) return
-  speaking.value = true
-  try {
-    if (ttsMode.value === 'server') {
-      const { data } = await api.post(
-        '/tts/speak',
-        { text: content.slice(0, 500) },
-        { responseType: 'blob' }
-      )
-      const url = URL.createObjectURL(data)
-      const audio = new Audio(url)
-      audio.onended = () => {
-        URL.revokeObjectURL(url)
-        speaking.value = false
-      }
-      await audio.play()
-      return
-    }
-    if (!window.speechSynthesis) {
-      ElMessage.warning('当前浏览器不支持朗读')
-      return
-    }
-    window.speechSynthesis.cancel()
-    const utter = new SpeechSynthesisUtterance(content)
-    utter.lang = 'zh-CN'
-    utter.onend = () => {
-      speaking.value = false
-    }
-    utter.onerror = () => {
-      speaking.value = false
-    }
-    window.speechSynthesis.speak(utter)
-  } catch (err) {
-    ElMessage.error(errorText(err))
-    speaking.value = false
+function stopSpeak() {
+  if (audioEl) {
+    audioEl.onended = null
+    audioEl.pause()
+    audioEl = null
   }
+  if (audioUrl) {
+    URL.revokeObjectURL(audioUrl)
+    audioUrl = ''
+  }
+  window.speechSynthesis?.cancel()
+  activeMsg.value = null
+  paused.value = false
+}
+
+/**
+ * 一个按钮三态：朗读 → 暂停 → 继续。
+ * 服务端合成会缓存 Audio 对象和 blob URL，暂停/继续是本地操作，不会重新请求。
+ */
+async function toggleSpeak(message) {
+  const content = String(message?.content || '').trim()
+  if (!content) return
+
+  // 点的是正在播的那条：暂停 / 继续
+  if (activeMsg.value === message) {
+    if (ttsMode.value === 'server' && audioEl) {
+      if (audioEl.paused) {
+        try {
+          await audioEl.play()
+          paused.value = false
+        } catch {
+          ElMessage.warning('浏览器拦截了播放，请再点一次')
+        }
+      } else {
+        audioEl.pause()
+        paused.value = true
+      }
+      return
+    }
+    if (ttsMode.value !== 'server') {
+      const synth = window.speechSynthesis
+      if (!synth) return
+      if (synth.paused) {
+        synth.resume()
+        paused.value = false
+      } else if (synth.speaking) {
+        synth.pause()
+        paused.value = true
+      }
+      return
+    }
+  }
+
+  stopSpeak()
+  const text = content.slice(0, 500)
+
+  if (ttsMode.value === 'server') {
+    try {
+      const { data } = await api.post('/tts/speak', { text }, { responseType: 'blob' })
+      audioUrl = URL.createObjectURL(data)
+      audioEl = new Audio(audioUrl)
+      audioEl.onended = stopSpeak
+      activeMsg.value = message
+      paused.value = false
+      try {
+        await audioEl.play()
+      } catch {
+        stopSpeak()
+        ElMessage.warning('浏览器拦截了播放，请再点一次')
+      }
+    } catch (err) {
+      stopSpeak()
+      ElMessage.error(errorText(err))
+    }
+    return
+  }
+
+  if (!window.speechSynthesis) {
+    ElMessage.warning('当前浏览器不支持朗读')
+    return
+  }
+  const utter = new SpeechSynthesisUtterance(text)
+  utter.lang = 'zh-CN'
+  utter.onend = stopSpeak
+  utter.onerror = stopSpeak
+  activeMsg.value = message
+  paused.value = false
+  window.speechSynthesis.speak(utter)
 }
 
 async function loadTtsMode() {
@@ -291,7 +346,7 @@ onBeforeUnmount(() => {
   clearTimeout(recordTimer)
   clearInterval(recTicker)
   recordStream?.getTracks().forEach((t) => t.stop())
-  window.speechSynthesis?.cancel()
+  stopSpeak()
 })
 </script>
 
@@ -335,12 +390,12 @@ onBeforeUnmount(() => {
               <button
                 v-if="m.role === 'assistant' && m.content && !m.confirm"
                 class="play-btn"
+                :class="{ playing: activeMsg === m }"
                 type="button"
-                title="朗读这条回复"
-                :disabled="speaking"
-                @click="speak(m.content)"
+                :title="activeMsg === m && !paused ? '暂停朗读' : '朗读这条回复'"
+                @click="toggleSpeak(m)"
               >
-                <AppIcon name="volume" :size="14" />
+                <AppIcon :name="activeMsg === m && !paused ? 'pause' : 'volume'" :size="14" />
               </button>
 
               <div v-if="m.tools && m.tools.length" class="tools">
@@ -776,7 +831,8 @@ onBeforeUnmount(() => {
 
 /* 助手回复右下角的朗读按钮 */
 .play-btn {
-  display: block;
+  display: grid;
+  place-items: center;
   margin: 6px 0 0 auto;
   width: 24px;
   height: 24px;
@@ -792,6 +848,13 @@ onBeforeUnmount(() => {
 .play-btn:hover {
   color: var(--ink);
   background: var(--surface-2);
+}
+
+/* 正在朗读：图标换成暂停，按钮保持高亮，点击可随时暂停 */
+.play-btn.playing {
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--line);
 }
 
 .play-btn:disabled {
