@@ -346,6 +346,8 @@ frontend/src/pages/
 
 ## 10. 需要你拍板的 4 件事
 
+> ① 已定：**短信保持 Mock**（真实通道只写实现与开关，不申请签名），其余 5 项照做，详见第 12 节。
+
 1. **短信走哪条路**：只做测试签名（0 元、仅 5 个号、当天可用）还是等正式签名（要备案域名或营业执照）？
    → 建议：先测试签名跑通，正式签名并行提交。
 2. **小程序还是 PWA**：小程序要多 5 人日 + 企业主体；PWA 2 人日搞定"装到桌面"。
@@ -362,3 +364,137 @@ frontend/src/pages/
 1. 买服务器 + 域名，**立刻提交 ICP 备案**（唯一的长周期项）。
 2. 阿里云短信控制台：申请测试签名 + 测试模板，绑定你自己的手机号；建 RAM 子账号拿 AccessKey。
 3. 本地把 `SMS_PROVIDER` 的接口改成模板参数化（半天），这样签名一过就能直接发，不用返工。
+
+---
+
+## 12. 变体：有服务器、不用域名（IP 直连）、短信保持 Mock
+
+> 这是当前实际方案。对应第 10 节的决定：短信 = Mock（P1-1 只保留"可切换"的接口与实现骨架，不接真实通道）。
+> 下面只列**剩下的 5 项**还要准备什么，以及一个必须先决策的技术坑（麦克风）。
+
+### 12.1 不用准备的东西（明确砍掉）
+
+| 项 | 为什么不用 |
+|---|---|
+| 域名 / ICP 备案 | 用 `http://服务器IP:8080` 直连 |
+| 短信签名 / 模板 / RAM AccessKey | `SMS_PROVIDER=mock`，控制台打印 + 落库 |
+| 企业资质 / 小程序 AppID | 界面走 Web（PWA 可选） |
+| OSS | 场景二原图默认不落盘，`STORAGE_PROVIDER=none` |
+| 高德商用授权 | 演示属非商用，免费额度够 |
+
+### 12.2 还需要准备的（3 个必须 + 3 个可选）
+
+| # | 项 | 具体动作 | 卡不卡进度 |
+|---|---|---|---|
+| 1 | **百炼 ASR 权限** | 阿里云实名 → 开通百炼 → 控制台「模型体验」选 `qwen-audio-turbo`，传一段 mp3 能出文字。Key 复用现有 `VISION_API_KEY` | **卡**：没这个语音只能是 Mock |
+| 2 | **服务器 5 项配置** | 见 12.4，约 20 分钟 | **卡**：不配就上不了线 |
+| 3 | **两个密钥** | `JWT_SECRET`（`openssl rand -hex 32` 生成）、`PUBLIC_BASE_URL=http://服务器IP:8080` | 不卡，5 分钟 |
+| 4 | 部署 SSH 密钥 | `ssh-keygen -t ed25519`，公钥进服务器、私钥进 GitHub Secrets | 不卡（也可先手动 `git pull` 部署） |
+| 5 | 第二个教练 + 车辆数据 | 姓名/手机号/密码；2 台车（车牌、车型）；1 个场地地址 | 不卡（W4 用，可先用假数据） |
+| 6 | DeepSeek 余额 | ≥ ¥10，评估跑批用 | 不卡（W5 用） |
+
+### 12.3 ⚠️ 无域名带来的唯一硬限制：麦克风需要 HTTPS
+
+浏览器的 `getUserMedia` / `MediaRecorder` 只在**安全上下文**可用，而安全上下文 = `https://` 或 `localhost`。
+`http://服务器IP:8080` **不是**安全上下文，点录音会直接被拒（`NotAllowedError` 或 `mediaDevices` 为 undefined）。
+
+| 方案 | 成本 | 适用 | 说明 |
+|---|---|---|---|
+| **A. 双入口：麦克风 + 上传音频文件**（推荐） | 0 | 手机 + 电脑 | 前端做两个按钮：麦克风按钮在安全上下文下显示；另一个是「上传录音」，调系统录音机录完选文件。`<input type="file" accept="audio/*" capture>` 不需要安全上下文，手机浏览器直接调起录音机 |
+| B. 语音演示放本机 | 0 | 答辩在电脑上 | `http://127.0.0.1:5173` 就是安全上下文，麦克风正常；服务器只演示文字/图片/排课 |
+| C. 自签 HTTPS（Caddy `tls internal`） | 0，20 分钟 | 必须手机端按住说话 | 手机要装 Caddy 根证书并在 iOS「证书信任设置」里信任；换 IP 要重签 |
+| D. 临时隧道（`cloudflared tunnel --url`） | 0 | 应急 | 给一个临时 `https://xxx.trycloudflare.com`，地址每次重启变，国内不稳 |
+
+**结论**：按 A 做。代码里语音入口本来就设计成"音频文件 → 转写 → 走文字链路"，上传文件和麦克风录音在服务端是同一条路径，只是前端采集方式不同。这样 IP 直连部署不影响任何 P1 功能。
+
+> 顺带影响：PWA「添加到主屏」也要求 HTTPS，所以 PWA 只在本机/自签环境验，服务器上不承诺安装能力。这是无域名的合理取舍，答辩时说一句即可。
+
+### 12.4 服务器一次性配置（照抄，约 20 分钟）
+
+```bash
+# 1) 时区（必须，否则课程时间整体偏移 8 小时）
+timedatectl set-timezone Asia/Shanghai && date
+
+# 2) 装 Docker 与 ffmpeg（ASR 要把 webm 转 mp3）
+curl -fsSL https://get.docker.com | sh
+apt update && apt install -y ffmpeg
+docker --version && docker compose version && ffmpeg -version | head -1
+
+# 3) Docker 拉镜像加速（国内直连 Docker Hub 常失败）
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'EOF'
+{ "registry-mirrors": ["https://docker.1ms.run", "https://docker.m.daocloud.io"] }
+EOF
+systemctl restart docker
+
+# 4) 建目录（web 静态文件、Postgres 数据、备份）
+mkdir -p /opt/coach/{web,data,backup}
+
+# 5) 放行端口（云厂商安全组也要放行 8080，这一步只是本机防火墙）
+ufw allow 22/tcp && ufw allow 8080/tcp && ufw --force enable
+
+# 6) 验证（在你自己电脑上执行）
+curl http://服务器IP:8080/api/health     # 部署后应返回 {"status":"ok","db":"ok"}
+```
+
+两个容易踩的点：
+- **安全组和 ufw 是两层**，只开 ufw 不开安全组，外面依然连不上。
+- 内存 4G 以下给 2G swap，否则 `docker compose build`（ortools 依赖较大）可能被 OOM 杀掉：
+  `fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile`
+
+### 12.5 部署链路：建议「服务器本地构建」而不是镜像仓库
+
+无域名 + 国内网络的情况下，GHCR 拉取经常超时。两种走法：
+
+| 走法 | 做法 | 优点 | 缺点 |
+|---|---|---|---|
+| **A. 服务器本地 build**（推荐） | Actions 只跑测试；部署 job 里 `git pull && docker compose -f deploy/docker-compose.prod.yml up -d --build` | 不依赖镜像仓库，2C4G 构建约 4–6 分钟 | 服务器要有源码与 2G+ 空闲内存 |
+| B. 镜像仓库 | Actions 推 GHCR/阿里云 ACR，服务器 pull | 回滚快 | GHCR 国内慢；ACR 要额外配置 |
+
+`.env` 相应调整（相对第 3 节）：
+
+```ini
+APP_ENV=prod
+PUBLIC_BASE_URL=http://服务器IP:8080     # 短信（Mock）里的链接就是它，浏览器直接能打开
+FRONTEND_ORIGIN=http://服务器IP:8080
+JWT_SECRET=<openssl rand -hex 32>
+
+SMS_PROVIDER=mock                        # 不接真实通道，但 aliyun 实现照样写，靠这个开关切
+ASR_PROVIDER=dashscope
+ASR_API_KEY=<与 VISION_API_KEY 相同>
+TTS_PROVIDER=browser                     # 前端 speechSynthesis，0 成本
+STORAGE_PROVIDER=none
+```
+
+> 上线检查：把 `PUBLIC_BASE_URL` 写错成 `127.0.0.1` 是最常见的事故——Mock 短信打出来的确认链接在手机上会打不开。
+
+### 12.6 各工作包在"无域名 + Mock 短信"下还要准备什么
+
+| 工作包 | 额外准备 | 验收方式变化 |
+|---|---|---|
+| W1 短信 | 无。仍写 `aliyun.py` + 模板化接口 + 单测（打桩），只是不填 Key | `SMS_PROVIDER=mock` 下行为与 P0 一致；`aliyun` 用单测证明参数拼装正确 |
+| W1 ASR | 百炼开通 + 一段 10 秒测试音频 | 服务器上用「上传录音」跑通；本机用麦克风跑通 |
+| W1 TTS | 无 | Chrome/Edge 中文音色正常；Safari 需用户手势触发（点播放按钮） |
+| W2 纸质建档 | **3–5 张真实纸质表照片**（驾驶证、报名表、手写便签），敏感处可打码。没有真实照片我可以用合成图，但真实照片才暴露 OCR 问题 | 手机拍照上传 → 确认卡片 → 入库 |
+| W3 偏好 | 1 个决策：默认可练时段（建议工作日 09:00–21:00、周末 08:00–20:00）+ 偏好粒度（建议 30 分钟） | 与域名无关 |
+| W4 多教练 | 第二个教练账号 + 2 台车 + 1 个场地 | 两个浏览器分别登录 |
+| W5 评估 | DeepSeek 余额；`evals/cassettes/` 是否入库（建议入库，几百 KB） | CI 只跑回放，不需要 Key |
+| W6 部署 | 12.4 的 6 条命令 + GitHub Secrets（`DEPLOY_KEY`、`DEPLOY_HOST`） | 验收改成 `http://IP:8080` 能登录、能跑完整闭环 |
+
+### 12.7 更新后的成本
+
+| 项 | 估算 |
+|---|---|
+| 服务器 | 已有，¥0 增量 |
+| 域名 / 备案 / 短信 / OSS | ¥0 |
+| ASR（100 次 × 10 秒） | ¥10–30 |
+| 视觉 OCR（100 张） | ¥3–10 |
+| 对话 + 评估 | ¥20 以内 |
+| **合计** | **< ¥60** |
+
+### 12.8 需要你给我 4 个信息，然后就能开工
+
+1. 服务器：**IP、系统版本、CPU/内存、是否已装 Docker**、安全组是否已放行 8080。
+2. GitHub 仓库地址（用于配 Actions 与 Secrets）。
+3. W4 的数据：第二个教练（姓名/手机号/密码）+ 2 台车（车牌、车型）+ 1 个场地地址。
+4. 语音答辩场景：**手机按住说话**，还是**电脑演示 + 手机看页面**？——决定要不要做 12.3 的 C 方案。
