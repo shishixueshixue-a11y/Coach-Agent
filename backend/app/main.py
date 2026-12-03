@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import (
     asr,
+    auth,
     chat,
     confirm,
     health,
@@ -66,6 +67,7 @@ async def handle_map_error(_request: Request, exc: MapServiceError) -> JSONRespo
 
 
 app.include_router(health.router, prefix="/api")
+app.include_router(auth.router, prefix="/api")
 app.include_router(students.router, prefix="/api")
 app.include_router(lessons.router, prefix="/api")
 app.include_router(schedules.router, prefix="/api")

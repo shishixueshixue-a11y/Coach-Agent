@@ -128,7 +128,8 @@ npm run dev        # http://localhost:5173
 > 没有 pnpm 就用 npm；`npm install` 需要能 spawn 子进程（esbuild），在部分受限环境里要先解除限制。
 > 若 `npm run dev` 报 esbuild `spawn EPERM`，可用 `node node_modules\vite\bin\vite.js --host 127.0.0.1 --port 5173` 直接起。
 
-页面：`/chat` 对话 · `/students` 学员 · `/schedule` 排课 · `/calendar` 日历。
+页面：`/login` 登录 · `/chat` 对话 · `/students` 学员 · `/schedule` 排课 · `/calendar` 日历 · `/me` 个人中心。
+演示账号：**13900000001 / coach123**（右上角头像进入个人中心可退出登录）。
 学员确认页由后端渲染：`http://127.0.0.1:8000/confirm/<token>`。
 
 ## 验收

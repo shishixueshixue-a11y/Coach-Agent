@@ -1,21 +1,39 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 // 路由表就是"页面清单"：
+// /login     登录（演示账号）
 // /chat      对话（教练的主入口）
 // /students  学员档案
-// /schedule  排课（表单 + 结果，信息多，必须独立页面）
-// /calendar  日历（查看某天的行程）
-// /confirm   学员通过短信链接打开的确认页（实际由后端渲染 HTML，这里仅作占位）
+// /schedule  排课（表单 + 结果）
+// /calendar  日历
+// /me        个人中心（退出登录）
 const routes = [
   { path: '/', redirect: '/chat' },
+  { path: '/login', name: 'login', component: () => import('../pages/LoginPage.vue') },
   { path: '/chat', name: 'chat', component: () => import('../pages/ChatPage.vue') },
   { path: '/students', name: 'students', component: () => import('../pages/StudentsPage.vue') },
   { path: '/schedule', name: 'schedule', component: () => import('../pages/SchedulePage.vue') },
   { path: '/calendar', name: 'calendar', component: () => import('../pages/CalendarPage.vue') },
+  { path: '/me', name: 'me', component: () => import('../pages/ProfilePage.vue') },
   { path: '/confirm/:token', name: 'confirm', component: () => import('../pages/ConfirmPage.vue') }
 ]
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   routes
 })
+
+// 简单门禁：没有 token 就去登录；已登录访问登录页则回到对话。
+// 这只是前端体验层，真正的鉴权是 P1。
+router.beforeEach((to) => {
+  const token = localStorage.getItem('token')
+  if (to.path !== '/login' && !token) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  if (to.path === '/login' && token) {
+    return { path: '/chat' }
+  }
+  return true
+})
+
+export default router

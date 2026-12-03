@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     public_base_url: str = "http://127.0.0.1:8000"
     jwt_secret: str = "change-me"
 
+    # 演示用登录账号（P0 单教练；真实鉴权是 P1）
+    auth_phone: str = "13900000001"
+    auth_password: str = "coach123"
+
     amap_key: str = ""
     map_provider: str = "amap"  # amap | mock
 
