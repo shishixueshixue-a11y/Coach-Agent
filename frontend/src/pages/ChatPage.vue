@@ -23,11 +23,9 @@ const listRef = ref(null)
 const conversations = ref([])
 const drawerOpen = ref(false)
 
-// 语音：录音（需安全上下文）与上传录音（任何环境都能用）两个入口
+// 语音：点麦克风开始/结束录音，识别完把文字填进输入框
 const recording = ref(false)
 const transcribing = ref(false)
-const micSupported = ref(false)
-const plusOpen = ref(false)
 const recSeconds = ref(0)
 let recorder = null
 let recordStream = null
@@ -185,13 +183,13 @@ async function toggleRecord() {
     return
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    ElMessage.warning('当前页面不是安全上下文（http 访问），浏览器禁用了麦克风，请用「上传录音」')
+    ElMessage.warning('当前页面不是 HTTPS，浏览器禁用了麦克风；请用 localhost 或 HTTPS 访问')
     return
   }
   try {
     recordStream = await navigator.mediaDevices.getUserMedia({ audio: true })
   } catch (err) {
-    ElMessage.warning(`无法打开麦克风：${err?.name || '未知错误'}，请改用「上传录音」`)
+    ElMessage.warning(`无法打开麦克风：${err?.name || '未知错误'}，请检查浏览器权限`)
     return
   }
 
@@ -219,7 +217,6 @@ async function toggleRecord() {
   }
   recorder.start()
   recording.value = true
-  plusOpen.value = false
   recSeconds.value = 0
   recTicker = setInterval(() => {
     recSeconds.value += 1
@@ -231,18 +228,6 @@ async function toggleRecord() {
       recorder?.stop()
     }
   }, 60000)
-}
-
-function startRecordFromMenu() {
-  plusOpen.value = false
-  toggleRecord()
-}
-
-function onPickAudio(event) {
-  plusOpen.value = false
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (file) transcribeBlob(file, file.name)
 }
 
 async function speak(text) {
@@ -296,7 +281,6 @@ async function loadTtsMode() {
 }
 
 onMounted(async () => {
-  micSupported.value = Boolean(navigator.mediaDevices?.getUserMedia)
   await Promise.all([loadConversations(), loadTtsMode()])
   if (conversations.value.length > 0) {
     await openConversation(conversations.value[0].id)
@@ -411,33 +395,15 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
-            <el-popover
-              v-model:visible="plusOpen"
-              placement="top-start"
-              trigger="click"
-              :width="180"
-              popper-class="plus-pop"
+            <button
+              class="mic-btn"
+              type="button"
+              :disabled="transcribing || sending"
+              :title="recording ? '结束录音' : '点一下开始说话'"
+              @click="toggleRecord"
             >
-              <template #reference>
-                <button
-                  class="plus-btn"
-                  type="button"
-                  :disabled="transcribing || sending"
-                  title="录音 / 上传录音"
-                >
-                  <AppIcon name="plus" :size="18" />
-                </button>
-              </template>
-              <div class="plus-menu">
-                <button v-if="micSupported" type="button" @click="startRecordFromMenu">
-                  录音
-                </button>
-                <label>
-                  上传录音
-                  <input type="file" accept="audio/*" hidden @change="onPickAudio" />
-                </label>
-              </div>
-            </el-popover>
+              <AppIcon name="mic" :size="18" />
+            </button>
 
             <el-input
               v-model="input"
@@ -461,11 +427,7 @@ onBeforeUnmount(() => {
         </div>
 
         <p class="hint meta">
-          {{
-            transcribing
-              ? '正在识别语音…'
-              : 'Enter 发送 · 写操作会先弹出确认 · 回复右下角可朗读'
-          }}
+          {{ transcribing ? '正在识别语音…' : '点麦克风说话 · Enter 发送 · 写操作先确认' }}
         </p>
       </footer>
     </section>
@@ -767,7 +729,7 @@ onBeforeUnmount(() => {
   opacity: 0.7;
 }
 
-.plus-btn {
+.mic-btn {
   width: 36px;
   height: 36px;
   flex: 0 0 36px;
@@ -778,19 +740,19 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background-color 0.15s, color 0.15s, transform 0.18s var(--ease);
+  transition: background-color 0.15s, color 0.15s, transform 0.15s var(--ease);
 }
 
-.plus-btn:hover {
+.mic-btn:hover {
   background: var(--surface-2);
   color: var(--ink);
 }
 
-.plus-btn:active {
-  transform: rotate(90deg);
+.mic-btn:active {
+  transform: scale(0.92);
 }
 
-.plus-btn:disabled {
+.mic-btn:disabled {
   opacity: 0.35;
   cursor: default;
 }
@@ -916,38 +878,9 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ＋ 菜单：el-popover 传送到 body，作用域样式要用 :global 才生效 */
-:global(.plus-pop.el-popover) {
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 12px 32px rgba(20, 20, 20, 0.1);
-}
-
-:global(.plus-pop .plus-menu) {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-:global(.plus-pop .plus-menu button),
-:global(.plus-pop .plus-menu label) {
-  display: block;
-  width: 100%;
-  padding: 9px 10px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-:global(.plus-pop .plus-menu button:hover),
-:global(.plus-pop .plus-menu label:hover) {
-  background: var(--surface-2);
+.hint {
+  margin-top: 8px;
+  text-align: center;
 }
 
 .hint {
