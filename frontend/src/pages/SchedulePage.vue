@@ -241,9 +241,8 @@ onMounted(loadStudents)
 <template>
   <div class="page">
     <section class="card enter">
-      <div class="card-head">
+      <div class="card-head head-center">
         <span class="card-title">智能排课</span>
-        <span class="meta">以总通勤最短为目标</span>
       </div>
 
       <div class="card-body">
@@ -366,6 +365,10 @@ onMounted(loadStudents)
               </el-table>
             </div>
 
+            <p class="meta tip">
+              通勤 = 每段驾车时间 + 10 分钟缓冲，并计入返回出发地；地图上显示的是去程纯驾车时间，
+              所以「当天通勤」会比地图上的数字大。
+            </p>
             <p class="meta tip">点地图标记或表格行可高亮对应学员；切换上面的日期可看当天路线。</p>
 
             <el-alert
@@ -443,6 +446,10 @@ onMounted(loadStudents)
 </template>
 
 <style scoped>
+.head-center {
+  justify-content: center;
+  text-align: center;
+}
 .grid-2 {
   display: grid;
   grid-template-columns: 1.6fr 1fr;
