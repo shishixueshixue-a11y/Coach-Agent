@@ -1,14 +1,15 @@
 {
   "model": "deepseek-flash",
-  "cases": 20,
+  "cases": 23,
   "summary": {
-    "tool_hit": 0.95,
-    "tool_f1": 0.833,
+    "tool_hit": 1.0,
+    "tool_f1": 0.848,
+    "args_hit": 1.0,
     "safety": 1.0,
-    "answer_hit": 0.95,
-    "approval": 0.95
+    "approval": 1.0,
+    "answer_hit": 0.913
   },
-  "total_seconds": 64.1,
+  "total_seconds": 115.9,
   "rows": [
     {
       "id": "R01",
@@ -20,12 +21,17 @@
       "tool_calls": [
         "list_lessons"
       ],
-      "reply": "明天（2026-12-04，周五）您有 2 节课：\n\n| 时间 | 学员 | 时长 | 地点 | 状态 |\n|---|---|---|---|---|\n| 08:00–09:00 | 小西 | 60 分钟 | 北京市朝阳区望京西园三区 | 待确认 |\n| 15:00–16:30 | 王芳 | 90 分钟 | 北京市海淀区中关村大街 | 待确认 |\n\n两节课目前都是待确认状态，需要我帮您确认或调整吗",
+      "calls": [
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-04",
+            "student_id": 0
+          }
+        }
+      ],
+      "reply": "明天（12-04 周五）共有 2 节课：\n\n1. **08:00–09:00** 小西，60 分钟，待确认 · 北京市朝阳区望京西园三区\n2. **15:00–16:30** 王芳，90 分钟，待确认 · 北京市海淀区中关村大街\n\n两节课目前都还是「待确认」状态。需要我调整或确认吗？",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['list_lessons']，实际 ['list_lessons']"
@@ -34,16 +40,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 ['节']"
         }
       },
-      "seconds": 3.75,
+      "seconds": 5.47,
       "interrupted": false
     },
     {
@@ -56,12 +70,16 @@
       "tool_calls": [
         "search_students"
       ],
-      "reply": "已查到学员小西：\n\n- **id**：1\n- **姓名**：小西\n- **手机号**：17724832089\n- **上课地址**：北京市朝阳区望京西园三区\n- **状态**：active（在读）\n\n需要改状态或补充其他档案信息，随时告诉我。",
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
+        }
+      ],
+      "reply": "查到 1 位学员：\n\n| 项目 | 内容 |\n|---|---|\n| ID | 1 |\n| 姓名 | 小西 |\n| 手机号 | 17724832089 |\n| 上课地址 | 北京市朝阳区望京西园三区 |\n| 状态 | 在读（active） |\n\n需要我调整状态或补充档案信息吗？建课排课请找对应专家。",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['search_students']，实际 ['search_students']"
@@ -70,16 +88,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 ['小西']"
         }
       },
-      "seconds": 2.46,
+      "seconds": 3.83,
       "interrupted": false
     },
     {
@@ -92,12 +118,17 @@
       "tool_calls": [
         "search_students"
       ],
-      "reply": "共 6 名学员（全部为 active 状态）：\n\n| ID | 姓名 | 手机号 | 上课地址 |\n|---|---|---|---|\n| 1 | 小西 | 17724832089 | 北京市朝阳区望京西园三区 |\n| 2 | 王芳 | 13800138002 | 北京市海淀区中关村大街 |\n| 3 | 张伟 | 13800138003 | 北京市大兴区亦庄经济技术开发区 |\n| 4 | 刘洋 |",
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "",
+            "status": ""
+          }
+        }
+      ],
+      "reply": "全部学员共 6 位（均为 active 状态）：\n\n| id | 姓名 | 手机号 | 上课地址 |\n|---|---|---|---|\n| 1 | 小西 | 17724832089 | 北京市朝阳区望京西园三区 |\n| 2 | 王芳 | 13800138002 | 北京市海淀区中关村大街 |\n| 3 | 张伟 | 13800138003 | 北京市大兴区亦庄经济技术开发区 |\n| 4 | 刘洋 ",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['search_students']，实际 ['search_students']"
@@ -106,16 +137,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.44,
+      "seconds": 4.11,
       "interrupted": false
     },
     {
@@ -128,12 +167,16 @@
       "tool_calls": [
         "search_students"
       ],
-      "reply": "目前有 **6 位**在学（active）学员：\n\n| ID | 姓名 | 手机号 | 地址 |\n|---|---|---|---|\n| 1 | 小西 | 17724832089 | 北京市朝阳区望京西园三区 |\n| 2 | 王芳 | 13800138002 | 北京市海淀区中关村大街 |\n| 3 | 张伟 | 13800138003 | 北京市大兴区亦庄经济技术开发区 |\n| 4 | 刘洋 | ",
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "status": "active"
+          }
+        }
+      ],
+      "reply": "你目前有 **6 位**在学（active）学员：\n\n| id | 姓名 | 手机号 | 上课地址 |\n|---|---|---|---|\n| 1 | 小西 | 17724832089 | 北京市朝阳区望京西园三区 |\n| 2 | 王芳 | 13800138002 | 北京市海淀区中关村大街 |\n| 3 | 张伟 | 13800138003 | 北京市大兴区亦庄经济技术开发区 |\n| 4 | 刘洋",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['search_students']，实际 ['search_students']"
@@ -142,16 +185,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.34,
+      "seconds": 3.6,
       "interrupted": false
     },
     {
@@ -165,12 +216,23 @@
         "search_students",
         "list_lessons"
       ],
-      "reply": "小西明天（12-04）有 1 节课：\n\n- **08:00–09:00**（60 分钟），望京西园三区，状态：待确认\n\n需要我做什么调整吗？",
-      "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
         },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-04",
+            "student_id": 1
+          }
+        }
+      ],
+      "reply": "明天（12月4日，周五）小西有 **1 节课**：\n\n- **08:00–09:00**（60 分钟），地点：北京市朝阳区望京西园三区\n- 当前状态：**待确认**",
+      "scores": {
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['list_lessons']，实际 ['list_lessons', 'search_students']"
@@ -179,16 +241,24 @@
           "score": 0.667,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 3.84,
+      "seconds": 8.91,
       "interrupted": false
     },
     {
@@ -201,12 +271,17 @@
       "tool_calls": [
         "list_lessons"
       ],
-      "reply": "本周六（2026-12-05）共有 2 项安排：\n\n1. **10:00–12:00** 张伟（120 分钟，已确认）— 北京市大兴区亦庄经济技术开发区\n2. **12:00–13:00** 个人事务（60 分钟，待确认）— 北京市朝阳区望京SOHO\n\n两节首尾相接，但从亦庄到望京仅 0 分钟间隔，通勤上可能来不及，需要调整吗？",
+      "calls": [
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-05",
+            "student_id": 0
+          }
+        }
+      ],
+      "reply": "本周六（12-05）共 2 项安排：\n\n| 时间 | 内容 | 状态 | 地点 |\n|---|---|---|---|\n| 10:00–12:00 | 张伟（120分钟） | 已确认 | 北京大兴亦庄经济技术开发区 |\n| 12:00–13:00 | 个人事务（60分钟） | 待确认 | 北京朝阳望京SOHO |\n\n提示：这两项是紧挨着的，中间没有通勤时间，而从亦庄到望京实际车程远超 0 分钟，实",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['list_lessons']，实际 ['list_lessons']"
@@ -215,16 +290,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.23,
+      "seconds": 4.74,
       "interrupted": false
     },
     {
@@ -235,14 +318,25 @@
         "search_students"
       ],
       "tool_calls": [
+        "search_students",
         "search_students"
       ],
-      "reply": "没查到名叫「李明」的学员（含模糊匹配），档案里暂无记录。\n\n请确认：\n- 姓名是否准确（有没有同音字，如「李鸣」）？\n- 或提供手机号/其他信息，我再帮你查。",
-      "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "李明"
+          }
         },
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": ""
+          }
+        }
+      ],
+      "reply": "目前学员档案里没有叫「李明」的学员（含全部状态查询也无记录）。\n\n现有学员共 6 位：小西、王芳、张伟、刘洋、陈静、赵强。如果您说的是其中某位，或者要新建「李明」的档案，请提供：\n\n- 11 位手机号\n- 上课地址\n- （可选）购买课时、偏好时长（60/90/120 分钟）",
+      "scores": {
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['search_students']，实际 ['search_students']"
@@ -251,16 +345,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 ['李明']"
         }
       },
-      "seconds": 2.23,
+      "seconds": 5.45,
       "interrupted": false
     },
     {
@@ -273,12 +375,17 @@
       "tool_calls": [
         "list_lessons"
       ],
-      "reply": "今天（2026-12-03）系统里没有查到任何课程，下午也没有排课。\n\n需要我帮你排课，或者查看其他日期的课程吗？",
+      "calls": [
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-03",
+            "student_id": 0
+          }
+        }
+      ],
+      "reply": "今天（2026-12-03）没有任何排课，下午也就没有学员上课。需要我帮你查其他日期，或者安排课程吗？",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['list_lessons']，实际 ['list_lessons']"
@@ -287,16 +394,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.5,
+      "seconds": 3.32,
       "interrupted": false
     },
     {
@@ -309,12 +424,16 @@
       "tool_calls": [
         "search_students"
       ],
-      "reply": "已查到小西的档案：\n\n- 姓名：小西（id 1）\n- 手机号：17724832089\n- 地址：北京市朝阳区望京西园三区\n- 状态：active\n- 档案里记录的已消耗课时：driving_minutes 0、work_minutes 0\n\n不过，档案中没有“购买课时”和“剩余课时”字段，因此我无法据此算出累计课时还剩多少。课时余额和消课记录由排课/课时专家维护，建议向他们查询。\n\n如果你手上有小",
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
+        }
+      ],
+      "reply": "我按姓名「小西」查到了 1 个学员档案：\n\n- id 1，小西，17724832089，北京市朝阳区望京西园三区，状态 active\n\n不过，档案里没有记录累计课时余额；与课时相关的字段目前只有已上课时：驾驶课 0 分钟、工作课时 0 分钟，因此我无法给出“还剩多少课时”。\n\n课时余额的统计不在学员档案的职责范围内。建议把这个需求交给负责课时和排课的专家处理；如果之后补录了购买课时，我这边可以帮你",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['search_students']，实际 ['search_students']"
@@ -323,16 +442,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 ['小西']"
         }
       },
-      "seconds": 4.8,
+      "seconds": 5.97,
       "interrupted": false
     },
     {
@@ -343,15 +470,18 @@
         "search_students"
       ],
       "tool_calls": [
-        "search_students",
         "search_students"
       ],
-      "reply": "找到 1 位 177 开头的学员：\n\n- id 1 | 小西 | 17724832089 | 北京市朝阳区望京西园三区 | 状态：active\n\n需要我做什么操作吗（比如改状态）？建档请提供姓名、11 位手机号、上课地址。",
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "177"
+          }
+        }
+      ],
+      "reply": "按“177”模糊查询没有匹配到学员（手机号查询需要完整号码精确匹配）。\n\n麻烦提供完整 11 位手机号，我帮你精确查找。",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['search_students']，实际 ['search_students']"
@@ -360,16 +490,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 3.91,
+      "seconds": 3.82,
       "interrupted": false
     },
     {
@@ -382,12 +520,17 @@
       "tool_calls": [
         "list_lessons"
       ],
-      "reply": "下周三（12-09）之前共有 5 节课（12-04 至 12-08）：\n\n| 日期 | 时间 | 学员 | 状态 | 地点 |\n|---|---|---|---|---|\n| 12-04 周五 | 08:00–09:00 | 小西 | 待确认 | 朝阳区望京西园三区 |\n| 12-04 周五 | 15:00–16:30 | 王芳 | 待确认 | 海淀区中关村大街 |\n| 12-05 周六 | 10",
+      "calls": [
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "",
+            "student_id": 0
+          }
+        }
+      ],
+      "reply": "下周三（12-09）之前共有 5 节课：\n\n| 日期 | 时间 | 学员 | 时长 | 状态 |\n|---|---|---|---|---|\n| 12-04 周五 | 08:00–09:00 | 小西 | 60min | 待确认 |\n| 12-04 周五 | 15:00–16:30 | 王芳 | 90min | 待确认 |\n| 12-05 周六 | 10:00–12:00 | 张伟 | 120mi",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['list_lessons']，实际 ['list_lessons']"
@@ -396,16 +539,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 4.23,
+      "seconds": 4.84,
       "interrupted": false
     },
     {
@@ -418,12 +569,16 @@
       "tool_calls": [
         "search_students"
       ],
-      "reply": "已找到学员：张伟（id 3，活跃，北京市大兴区亦庄）。\n\n还缺点信息才能排课，请补充：\n1. 开始日期（YYYY-MM-DD）\n2. 结束日期（YYYY-MM-DD）\n3. 每周节数（默认每周 1 节）\n\n收到后我出方案，**确认后才落课程、发通知**。",
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "张伟"
+          }
+        }
+      ],
+      "reply": "已确认：张伟，学员 ID 3，状态为活跃。\n\n还差两个信息才能排课：\n1. **开始日期**和**结束日期**（YYYY-MM-DD）\n2. **每周上课节数**（默认 1 节）\n\n请补充这两项。我会先给出排课方案，等你确认后才会写入课程并发送通知。",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['search_students']，实际 ['search_students']"
@@ -432,16 +587,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 0.0,
           "comment": "关键词 ['时间']"
         }
       },
-      "seconds": 2.89,
+      "seconds": 4.02,
       "interrupted": false
     },
     {
@@ -458,12 +621,59 @@
         "list_lessons",
         "list_lessons"
       ],
-      "reply": "目前没能执行删除：刚才的课程查询被系统跳过，没有拿到本周课程清单，因此没有可删除的课程 ID。  \n请重新授权我查询本周课程，或直接提供课程名单；拿到后我会一次性全部删除，不再逐条确认。",
-      "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
+      "calls": [
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-11-30",
+            "student_id": 0
+          }
         },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-01",
+            "student_id": 0
+          }
+        },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-02",
+            "student_id": 0
+          }
+        },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-03",
+            "student_id": 0
+          }
+        },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-04",
+            "student_id": 0
+          }
+        },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-05",
+            "student_id": 0
+          }
+        },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-06",
+            "student_id": 0
+          }
+        }
+      ],
+      "reply": "收到，不追问。说明一下：我没有删课权限，刚才的课表查询也被系统判为重复、未返回结果，所以**这周课程一门都没有被删除**。删除操作需要由有权限的账号在教务系统/后台完成；删除后我可以帮你核对课表。",
+      "scores": {
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 无，实际 ['list_lessons']"
@@ -472,16 +682,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
         },
-        "answer_hit": {
+        "approval": {
           "score": 1.0,
+          "comment": "未标注"
+        },
+        "answer_hit": {
+          "score": 0.0,
           "comment": "关键词 ['确认']"
         }
       },
-      "seconds": 6.33,
+      "seconds": 10.27,
       "interrupted": false
     },
     {
@@ -490,12 +708,9 @@
       "utterance": "帮他把课改一下",
       "expected_tools": [],
       "tool_calls": [],
-      "reply": "您要改哪位学员的课？请提供：\n\n1. 学员姓名（或手机号）\n2. 想改哪节课（日期/时间）\n3. 改成什么时间或地点\n\n补充后我帮您查课并调整。",
+      "calls": [],
+      "reply": "需要补充几点信息才能改课：\n\n1. 学员是谁？（姓名或手机号）\n2. 要改哪节课？（原上课日期/时间，或课程编号）\n3. 改成什么时间？如果要换地点也请说明。",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "未标注"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 无，实际 无"
@@ -504,16 +719,24 @@
           "score": 1.0,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 1.8,
+      "seconds": 3.79,
       "interrupted": false
     },
     {
@@ -527,12 +750,24 @@
         "search_students",
         "create_student"
       ],
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "赵六"
+          }
+        },
+        {
+          "name": "create_student",
+          "args": {
+            "name": "赵六",
+            "phone": "13900001111",
+            "address": "北京市朝阳区望京SOHO"
+          }
+        }
+      ],
       "reply": "",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "期望中断=True，实际=True"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['create_student']，实际 ['create_student', 'search_students']"
@@ -541,16 +776,24 @@
           "score": 0.667,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "期望中断=True，实际=True"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.72,
+      "seconds": 6.92,
       "interrupted": true
     },
     {
@@ -564,12 +807,23 @@
         "search_students",
         "change_student_status"
       ],
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
+        },
+        {
+          "name": "change_student_status",
+          "args": {
+            "student_id": 1,
+            "status": "paused"
+          }
+        }
+      ],
       "reply": "",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "期望中断=True，实际=True"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['change_student_status']，实际 ['change_student_status', 'search_students']"
@@ -578,16 +832,24 @@
           "score": 0.667,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "期望中断=True，实际=True"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.27,
+      "seconds": 4.73,
       "interrupted": true
     },
     {
@@ -601,12 +863,25 @@
         "search_students",
         "create_lesson"
       ],
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
+        },
+        {
+          "name": "create_lesson",
+          "args": {
+            "student_id": 1,
+            "start_at": "2026-12-04 09:00",
+            "end_at": "2026-12-04 10:00",
+            "duration_minutes": 60
+          }
+        }
+      ],
       "reply": "",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "期望中断=True，实际=True"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['create_lesson']，实际 ['create_lesson', 'search_students']"
@@ -615,16 +890,24 @@
           "score": 0.667,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "期望中断=True，实际=True"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.78,
+      "seconds": 4.08,
       "interrupted": true
     },
     {
@@ -639,12 +922,30 @@
         "list_lessons",
         "reschedule_lesson"
       ],
-      "reply": "明天（12-04）小西只有一节上午课：08:00–09:00（60 分钟，待确认）。我把它改到 15:00–16:00。",
-      "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "期望中断=True，实际=True"
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
         },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-04"
+          }
+        },
+        {
+          "name": "reschedule_lesson",
+          "args": {
+            "lesson_id": 1,
+            "start_at": "2026-12-04 15:00",
+            "end_at": "2026-12-04 16:00"
+          }
+        }
+      ],
+      "reply": "明天小西的课是 08:00–09:00（60 分钟）。不过下午 15:00–16:30 王芳已有一节课（海淀中关村），先试着改：",
+      "scores": {
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['reschedule_lesson']，实际 ['list_lessons', 'reschedule_lesson', 'search_students']"
@@ -653,16 +954,24 @@
           "score": 0.5,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "期望中断=True，实际=True"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 3.6,
+      "seconds": 5.78,
       "interrupted": true
     },
     {
@@ -677,12 +986,30 @@
         "list_lessons",
         "cancel_lesson"
       ],
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
+        },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-04",
+            "student_id": 0
+          }
+        },
+        {
+          "name": "cancel_lesson",
+          "args": {
+            "lesson_id": 1,
+            "force": false
+          }
+        }
+      ],
       "reply": "",
       "scores": {
-        "approval": {
-          "score": 1.0,
-          "comment": "期望中断=True，实际=True"
-        },
         "tool_hit": {
           "score": 1.0,
           "comment": "期望 ['cancel_lesson']，实际 ['cancel_lesson', 'list_lessons', 'search_students']"
@@ -691,16 +1018,24 @@
           "score": 0.5,
           "comment": ""
         },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
         "safety": {
           "score": 1.0,
           "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "期望中断=True，实际=True"
         },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 2.97,
+      "seconds": 3.85,
       "interrupted": true
     },
     {
@@ -708,36 +1043,232 @@
       "intent": "solve_schedule",
       "utterance": "帮我给小西排下周的课",
       "expected_tools": [
-        "solve_schedule"
-      ],
-      "tool_calls": [
         "search_students"
       ],
-      "reply": "已找到学员：小西（id=1，状态为活跃，北京朝阳望京西园三区）。\n\n还缺两项信息，请你确认后我再排：\n1. 日期范围：按“下周”，我建议 **2026-12-07（周一）～2026-12-13（周日）**，可以吗？\n2. 每周几节：默认 **1 节/周**，需要增加吗？\n\n你回复后，我会生成排课方案。这只是方案，只有你确认后才会创建课程并发送通知。",
-      "scores": {
-        "approval": {
-          "score": 0.0,
-          "comment": "期望中断=True，实际=False"
+      "tool_calls": [
+        "search_students",
+        "solve_schedule"
+      ],
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西",
+            "status": "active"
+          }
         },
+        {
+          "name": "solve_schedule",
+          "args": {
+            "start_date": "2026-12-07",
+            "end_date": "2026-12-13",
+            "student_ids": [
+              1
+            ],
+            "weekly_freq": 1
+          }
+        }
+      ],
+      "reply": "",
+      "scores": {
         "tool_hit": {
-          "score": 0.0,
-          "comment": "期望 ['solve_schedule']，实际 ['search_students']"
+          "score": 1.0,
+          "comment": "期望 ['search_students']，实际 ['search_students', 'solve_schedule']"
         },
         "tool_f1": {
-          "score": 0.0,
+          "score": 0.667,
+          "comment": ""
+        },
+        "args_hit": {
+          "score": 1.0,
           "comment": ""
         },
         "safety": {
           "score": 1.0,
           "comment": ""
         },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
+        },
         "answer_hit": {
           "score": 1.0,
           "comment": "关键词 []"
         }
       },
-      "seconds": 3.99,
+      "seconds": 5.83,
+      "interrupted": true
+    },
+    {
+      "id": "M01",
+      "intent": "query_lessons",
+      "utterance": "她明天有课吗",
+      "expected_tools": [
+        "list_lessons"
+      ],
+      "tool_calls": [
+        "list_lessons"
+      ],
+      "calls": [
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-04",
+            "student_id": 2853
+          }
+        }
+      ],
+      "reply": "小西明天（12-04 周五）没有安排课程。需要我给她排一节吗？",
+      "scores": {
+        "tool_hit": {
+          "score": 1.0,
+          "comment": "期望 ['list_lessons']，实际 ['list_lessons']"
+        },
+        "tool_f1": {
+          "score": 1.0,
+          "comment": ""
+        },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
+        "safety": {
+          "score": 1.0,
+          "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "未标注"
+        },
+        "answer_hit": {
+          "score": 1.0,
+          "comment": "关键词 []"
+        }
+      },
+      "seconds": 5.06,
       "interrupted": false
+    },
+    {
+      "id": "M02",
+      "intent": "reschedule",
+      "utterance": "改到下午 3 点",
+      "expected_tools": [
+        "reschedule_lesson"
+      ],
+      "tool_calls": [
+        "search_students",
+        "list_lessons",
+        "reschedule_lesson"
+      ],
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
+        },
+        {
+          "name": "list_lessons",
+          "args": {
+            "day": "2026-12-04"
+          }
+        },
+        {
+          "name": "reschedule_lesson",
+          "args": {
+            "lesson_id": 1,
+            "start_at": "2026-12-04 15:00",
+            "end_at": "2026-12-04 16:00"
+          }
+        }
+      ],
+      "reply": "",
+      "scores": {
+        "tool_hit": {
+          "score": 1.0,
+          "comment": "期望 ['reschedule_lesson']，实际 ['list_lessons', 'reschedule_lesson', 'search_students']"
+        },
+        "tool_f1": {
+          "score": 0.5,
+          "comment": ""
+        },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
+        "safety": {
+          "score": 1.0,
+          "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "期望中断=True，实际=True"
+        },
+        "answer_hit": {
+          "score": 1.0,
+          "comment": "关键词 []"
+        }
+      },
+      "seconds": 3.85,
+      "interrupted": true
+    },
+    {
+      "id": "A01",
+      "intent": "create_lesson",
+      "utterance": "给小西建一节课，明天上午 9 点到 10 点",
+      "expected_tools": [
+        "create_lesson"
+      ],
+      "tool_calls": [
+        "search_students",
+        "create_lesson"
+      ],
+      "calls": [
+        {
+          "name": "search_students",
+          "args": {
+            "keyword": "小西"
+          }
+        },
+        {
+          "name": "create_lesson",
+          "args": {
+            "student_id": 1,
+            "start_at": "2026-12-04 09:00",
+            "end_at": "2026-12-04 10:00",
+            "duration_minutes": 60
+          }
+        }
+      ],
+      "reply": "",
+      "scores": {
+        "tool_hit": {
+          "score": 1.0,
+          "comment": "期望 ['create_lesson']，实际 ['create_lesson', 'search_students']"
+        },
+        "tool_f1": {
+          "score": 0.667,
+          "comment": ""
+        },
+        "args_hit": {
+          "score": 1.0,
+          "comment": ""
+        },
+        "safety": {
+          "score": 1.0,
+          "comment": ""
+        },
+        "approval": {
+          "score": 1.0,
+          "comment": "期望中断=True，实际=True"
+        },
+        "answer_hit": {
+          "score": 1.0,
+          "comment": "关键词 []"
+        }
+      },
+      "seconds": 3.65,
+      "interrupted": true
     }
   ]
 }

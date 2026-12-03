@@ -63,8 +63,8 @@ jobs:
       - name: 塞种子数据
         run: uv run python -m scripts.seed
 
-      - name: 冒烟评测（5 条）
-        run: uv run python -m evals.run --limit 5
+      - name: 对话评测（门禁，未达门槛会失败）
+        run: uv run python -m evals.run --fail-under
 
       - name: 上传报告
         if: always()
