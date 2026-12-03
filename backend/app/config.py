@@ -51,11 +51,18 @@ class Settings(BaseSettings):
     vision_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     vision_model: str = "qwen-vl-max"
 
-    sms_provider: str = "mock"  # mock | aliyun
+    # mock：打印到控制台；pnvs：号码认证·短信认证（只发验证码，个人免资质）
+    # aliyun：短信服务的通知短信（需要签名与模板报备）
+    sms_provider: str = "mock"
     sms_access_key_id: str = ""
     sms_access_key_secret: str = ""
     sms_sign_name: str = ""
     sms_template_code: str = ""
+    # 验证码有效期（分钟）与长度；仅在 pnvs 通道生效
+    sms_verify_valid_minutes: int = 5
+    sms_verify_code_length: int = 6
+    # 调试用：让阿里云把验证码回传（只在测试环境开）
+    sms_verify_return_code: bool = False
 
     # 语音：硅基流动一个 Key 同时管 ASR + TTS（https://api.siliconflow.cn/v1）
     # provider=auto 的语义：配了 Key 就用真实通道，没配就退回 Mock，保证 clone 下来能跑。

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Form
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,11 @@ from app.api.deps import get_db
 from app.models import Notification
 from app.services.errors import ConflictError
 from app.services.lesson_service import CST
-from app.services.notification_service import TokenError, confirm, verify_token
+from app.services.notification_service import (
+    TokenError,
+    confirm_with_code,
+    verify_token,
+)
 
 router = APIRouter(tags=["confirm"])
 
@@ -46,11 +50,40 @@ def _page(title: str, body: str) -> HTMLResponse:
     )
 
 
+def _mask_phone(phone: str | None) -> str:
+    phone = (phone or "").strip()
+    if len(phone) < 7:
+        return phone or "-"
+    return f"{phone[:3]}****{phone[-4:]}"
+
+
 def _render_lesson(notification: Notification) -> str:
     lesson = notification.lesson
     student = lesson.student
     start = lesson.start_at.astimezone(CST)
     end = lesson.end_at.astimezone(CST)
+    # 验证码通道（号码认证）在页面多一个输入框；通知短信通道仍然一键确认
+    verify = bool((notification.payload or {}).get("verify"))
+    if verify:
+        form = f"""
+    <form method="post">
+      <label for="code" style="font-size:13px;color:#6b7280">短信验证码</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
+             maxlength="6" required placeholder="请输入 6 位验证码"
+             style="width:100%;box-sizing:border-box;padding:12px;margin:8px 0 14px;
+                    border:1px solid #d1d5db;border-radius:8px;font-size:18px;
+                    letter-spacing:6px;text-align:center">
+      <button type="submit">确认这节课程</button>
+    </form>
+    <p class="tip">验证码已发送到 {_mask_phone(notification.phone)}，5 分钟内有效。
+      收不到？请让教练重新发送。</p>
+    """
+    else:
+        form = (
+            '<form method="post"><button type="submit">确认这节课程</button></form>'
+            '<p class="tip">确认后教练会收到通知。如需改期，请直接联系教练。</p>'
+        )
+
     return f"""
     <h1>课程确认</h1>
     <dl>
@@ -59,8 +92,7 @@ def _render_lesson(notification: Notification) -> str:
       <dt>地点</dt><dd>{lesson.address or "待定"}</dd>
       <dt>时长</dt><dd>{lesson.duration_minutes} 分钟</dd>
     </dl>
-    <form method="post"><button type="submit">确认这节课程</button></form>
-    <p class="tip">确认后教练会收到通知。如需改期，请直接联系教练。</p>
+    {form}
     """
 
 
@@ -81,14 +113,28 @@ def confirm_page(token: str, db: Session = Depends(get_db)) -> HTMLResponse:
 
 
 @router.post("/confirm/{token}", response_class=HTMLResponse)
-def confirm_submit(token: str, db: Session = Depends(get_db)) -> HTMLResponse:
+def confirm_submit(
+    token: str,
+    code: str = Form("", description="验证码通道必填；通知短信通道可为空"),
+    db: Session = Depends(get_db),
+) -> HTMLResponse:
     try:
-        notification = confirm(db, token)
+        notification = confirm_with_code(db, token, code)
         db.commit()
     except TokenError as exc:
         return _page("链接无效", f'<h1 class="bad">无法确认</h1><p>{exc}</p>')
     except ConflictError as exc:
-        return _page("无法确认", f'<h1 class="bad">无法确认</h1><p>{exc.message}</p>')
+        # 验证码错误时把页面重画一遍，用户可以直接重试
+        try:
+            notification = db.get(Notification, verify_token(token))
+        except TokenError:
+            return _page("链接无效", '<h1 class="bad">无法确认</h1><p>链接已失效</p>')
+        if notification is None:
+            return _page("链接无效", '<h1 class="bad">无法确认</h1><p>通知不存在</p>')
+        retry_page = _render_lesson(notification).replace(
+            "</dl>", f'</dl><p class="bad">{exc.message}</p>'
+        )
+        return _page("验证码不正确", retry_page)
 
     lesson = notification.lesson
     start = lesson.start_at.astimezone(CST)

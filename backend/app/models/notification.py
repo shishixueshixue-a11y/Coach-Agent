@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -36,6 +37,11 @@ class Notification(TimestampMixin, Base):
     )
     template: Mapped[str | None] = mapped_column(String(64))
     content: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # 发送时的手机号快照：学员之后换号，历史通知仍能还原"发给了谁"
+    phone: Mapped[str | None] = mapped_column(String(20))
+    # 通道相关的附加信息：验证码通道存 {"out_id": ..., "verify": true}
+    payload: Mapped[dict | None] = mapped_column(JSONB)
 
     status: Mapped[str] = mapped_column(
         String(16), default=NotificationStatus.PENDING, server_default="pending", nullable=False

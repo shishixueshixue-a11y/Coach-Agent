@@ -5,7 +5,6 @@ import { api, errorText } from '../api/client'
 import AmapPanel from '../components/AmapPanel.vue'
 import { nextWeekRange } from '../utils/time'
 
-const CONFIRM_BASE = 'http://127.0.0.1:8000/confirm/'
 
 const students = ref([])
 const profile = ref(null)
@@ -146,6 +145,86 @@ async function confirmSchedule() {
 
 function focusStudent(id) {
   activeStudentId.value = String(activeStudentId.value) === String(id) ? null : id
+}
+
+// ---------------- 通知 ----------------
+const notiBusy = ref(null)
+
+const STATUS_TEXT = {
+  pending: '待发送',
+  sent: '已发送',
+  delivered: '已送达',
+  confirmed: '已确认',
+  failed: '发送失败'
+}
+
+const statusText = (status) => STATUS_TEXT[status] || status
+
+function maskPhone(phone) {
+  if (!phone || phone.length < 7) return phone || ''
+  return `${phone.slice(0, 3)}****${phone.slice(-4)}`
+}
+
+function fmtSlot(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
+}
+
+async function copyConfirm(n) {
+  if (!n.confirm_url) {
+    ElMessage.warning('这条通知没有确认链接')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(n.confirm_url)
+    ElMessage.success('链接已复制，可以直接发给学员')
+  } catch {
+    // http 访问时没有 clipboard 权限，退化成提示，用户可手动复制
+    ElMessage.info(n.confirm_url)
+  }
+}
+
+async function refreshNotification(n) {
+  const { data } = await api.get('/notifications', { params: { lesson_id: n.lesson_id } })
+  const latest = data[data.length - 1]
+  if (latest) {
+    n.id = latest.id
+    n.status = latest.status
+    n.channel = latest.channel
+    n.confirm_url = latest.confirm_url
+    n.verify = Boolean(latest.payload?.verify)
+  }
+}
+
+async function mockConfirm(n) {
+  notiBusy.value = n.id
+  try {
+    await api.post('/notifications/mock-receipt', { lesson_id: n.lesson_id })
+    await refreshNotification(n)
+    ElMessage.success('已标记为学员已确认')
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    notiBusy.value = null
+  }
+}
+
+async function resendNotification(n) {
+  notiBusy.value = n.id
+  try {
+    await api.post(`/notifications/${n.id}/resend`)
+    await refreshNotification(n)
+    ElMessage.success('已重新发送')
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    notiBusy.value = null
+  }
 }
 
 onMounted(loadStudents)
@@ -305,19 +384,50 @@ onMounted(loadStudents)
               {{ confirmInfo.lessons_created }} 节课 · {{ confirmInfo.notifications.length }} 条通知
             </span>
           </div>
-          <ul class="links">
-            <li v-for="(n, i) in confirmInfo.notifications" :key="n.id" class="link-row">
-              <span class="meta">课程 #{{ n.lesson_id }} · {{ n.status }}</span>
-              <a
-                v-if="confirmInfo.confirm_links && confirmInfo.confirm_links[i]"
-                :href="CONFIRM_BASE + confirmInfo.confirm_links[i]"
-                target="_blank"
-                rel="noopener"
-              >
-                学员确认页 ↗
-              </a>
-            </li>
-          </ul>
+
+          <div class="noti-list">
+            <div v-for="n in confirmInfo.notifications" :key="n.id" class="noti-row">
+              <div class="noti-main">
+                <span class="noti-name">{{ n.student_name || `课程 #${n.lesson_id}` }}</span>
+                <span class="meta">{{ fmtSlot(n.start_at) }} · {{ maskPhone(n.phone) }}</span>
+              </div>
+              <span class="badge" :class="`is-${n.status}`">{{ statusText(n.status) }}</span>
+              <div class="noti-actions">
+                <button
+                  type="button"
+                  class="mini"
+                  :disabled="notiBusy === n.id"
+                  @click="copyConfirm(n)"
+                >
+                  复制链接
+                </button>
+                <button
+                  type="button"
+                  class="mini"
+                  :disabled="notiBusy === n.id || n.status === 'confirmed'"
+                  @click="mockConfirm(n)"
+                >
+                  模拟确认
+                </button>
+                <button
+                  type="button"
+                  class="mini"
+                  :disabled="notiBusy === n.id"
+                  @click="resendNotification(n)"
+                >
+                  重发
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p class="meta noti-hint">
+            {{
+              confirmInfo.notifications[0] && confirmInfo.notifications[0].verify
+                ? '验证码通道：学员会收到 6 位验证码，打开链接输入后即确认。'
+                : 'Mock 通道：短信全文打印在后端控制台，可复制链接发给学员。'
+            }}
+          </p>
         </section>
       </template>
     </template>
@@ -431,29 +541,97 @@ onMounted(loadStudents)
   line-height: 1.8;
 }
 
-.links {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.noti-list {
+  display: flex;
+  flex-direction: column;
 }
 
-.link-row {
+.noti-row {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
+  flex-wrap: wrap;
 }
 
-.link-row:first-child {
+.noti-row:first-child {
   border-top: 0;
 }
 
-.link-row a {
+.noti-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.noti-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  background: var(--surface-2);
+}
+
+.badge.is-sent {
+  border-color: #cdd9ee;
+  background: #eef3fb;
+  color: #2b5c9e;
+}
+
+.badge.is-confirmed {
+  border-color: #c8e3d3;
+  background: #edf7f1;
+  color: #1d7a4c;
+}
+
+.badge.is-failed {
+  border-color: #f0d3d0;
+  background: #fdf3f2;
+  color: var(--danger);
+}
+
+.noti-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.mini {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background-color 0.15s;
+}
+
+.mini:hover:not(:disabled) {
   color: var(--ink);
-  text-decoration: none;
-  border-bottom: 1px solid var(--line-strong);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.mini:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.noti-hint {
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--line);
 }
 
 @media (max-width: 520px) {

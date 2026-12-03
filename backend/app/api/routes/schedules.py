@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_coach_id, get_db
+from app.config import get_settings
 from app.scheduling.service import solve_and_persist
 from app.scheduling.types import SolveRequest
 from app.schemas.schedule import ScheduleSolveIn, ScheduleSolveOut
@@ -58,18 +59,32 @@ def confirm_schedule_endpoint(
     from app.scheduling.service import confirm_schedule
 
     schedule, lessons, notifications = confirm_schedule(db, coach_id, schedule_id)
+    lesson_by_id = {lesson.id: lesson for lesson in lessons}
+    base_url = get_settings().public_base_url.rstrip("/")
+
+    def _noti(item) -> dict:  # noqa: ANN001 - Notification
+        lesson = lesson_by_id.get(item.lesson_id)
+        return {
+            "id": item.id,
+            "lesson_id": item.lesson_id,
+            "status": item.status,
+            "retry_count": item.retry_count,
+            "channel": item.channel,
+            "student_name": lesson.student.name if lesson and lesson.student else None,
+            "start_at": lesson.start_at.isoformat() if lesson else None,
+            "phone": item.phone,
+            # 验证码通道：学员要在确认页输入短信里的 6 位数字
+            "verify": bool((item.payload or {}).get("verify")),
+            "confirm_url": (
+                f"{base_url}/confirm/{item.confirm_token}" if item.confirm_token else None
+            ),
+            "content": item.content,
+        }
+
     return {
         "schedule_id": schedule.id,
         "schedule_status": schedule.status,
         "lessons_created": len(lessons),
-        "notifications": [
-            {
-                "id": item.id,
-                "lesson_id": item.lesson_id,
-                "status": item.status,
-                "retry_count": item.retry_count,
-            }
-            for item in notifications
-        ],
+        "notifications": [_noti(item) for item in notifications],
         "confirm_links": [f"{item.confirm_token}" for item in notifications if item.confirm_token],
     }
