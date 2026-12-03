@@ -413,6 +413,23 @@ minimize  Σ_{d,i,j} travel[i][j] · x[d,i,j]      # 主目标：总通勤最短
 
 **不做静默降级**：`MAP_PROVIDER=amap` 但没有 Key、或高德实现尚未接入时，工厂直接抛带操作指引的 `RuntimeError`，而不是悄悄用 Mock 估算值。理由：错误的通勤分钟数会产生"看起来排得很好"的垃圾方案，比直接报错危险得多。地图不可用时 API 返回 **503 `MAP_SERVICE_UNAVAILABLE`**（带 `infocode`），不是 500。
 
+### 8.1 通知与确认闭环（Day 6 落地）
+
+```text
+求解只写 schedules（不发通知）
+   → 教练 POST /api/schedules/{id}/confirm
+   → 生成 lessons（source=schedule, status=pending）
+   → 逐节创建 notification + 用 SmsProvider 发送
+   → 学员点短信链接 GET /confirm/{token} → POST 确认
+   → lesson.status = confirmed，notification.confirmed_at 落库
+```
+
+- **token**：`itsdangerous.URLSafeTimedSerializer`，salt=`lesson-confirm`，7 天有效；载荷只放 `notification_id`，不放手机号。
+- **一次性**：`confirmed_at` 非空即视为已确认，重复点击只提示、不重复改状态。
+- **重试**：`RETRY_DELAYS=(1,5,30)`，`retry_count` 记"重试次数"（= 尝试次数 − 1），最终 `failed` 要能在页面看到。
+- **一节课多条通知**：改课重发新增记录，不覆盖历史。
+- **切换真实短信**：`SMS_PROVIDER=aliyun` 会明确报"P1 未实现"，不静默退回 Mock。
+
 ---
 
 ## 9. 异常、幂等与安全

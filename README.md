@@ -103,6 +103,20 @@ cd backend
 - 确认是**图结构**保证的：只有 approval 能连到 tools，提示词骗不过去。
 - 接口：`POST /api/chat`、`POST /api/chat/resume`；`AGENT_CHECKPOINTER=postgres` 时确认状态可跨重启恢复。
 
+## 通知与确认闭环
+
+排课方案经教练确认后，生成课程并逐节发送通知（P0 为 Mock：打印到控制台 + 写 `notifications` 表），学员点短信里的链接即可确认。
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m scripts.demo_notify --reset    # 排课 → 确认 → 发通知 → 模拟回执
+```
+
+- 短信里的链接形如 `http://127.0.0.1:8000/confirm/<token>`，签名、7 天有效、一次性。
+- 不点链接也能验：`POST /api/notifications/mock-receipt {"lesson_id": 226}`。
+- 图片入口：`POST /api/vision/extract-address`（上传地址截图 → 地址 + 经纬度）；语音入口：`POST /api/asr/transcribe`（P0 Mock）。
+- 发送失败会重试（1s/5s/30s），状态与 `retry_count` 都落库。
+
 ## 文档
 
 - [开工清单（照着做）](docs/CHECKLIST.md)

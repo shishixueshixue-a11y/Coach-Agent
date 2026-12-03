@@ -151,22 +151,55 @@ Base URL：`http://127.0.0.1:8000`（开发时前端走 Vite 代理 → `localho
 响应：`{"schedule_id": 1, "status": "solved", "objective_value": 132, "total_travel_minutes": 132, "days": [...]}`；
 无解时 200 + `{"status": "infeasible", "infeasible_students": [{"student": "张伟", "reason": "..."}]}`。
 
-### `POST /api/schedules/{id}/confirm` 🔜
+### `POST /api/schedules/{id}/confirm` ✅
 
-教练确认方案 → 落 `lessons` + 生成待发通知。**确认之前不得发送任何通知**。
+教练确认方案 → 生成 `lessons`（`source=schedule`、`status=pending`）→ 逐节创建通知并发送（Mock）。
+**求解阶段不发任何通知**，只有这个接口会发。幂等：重复调用不会重复生成课程/短信。
+
+```jsonc
+{"schedule_id": 1, "schedule_status": "applied", "lessons_created": 3,
+ "notifications": [{"id": 61, "lesson_id": 226, "status": "sent", "retry_count": 0}],
+ "confirm_links": ["eyJuaWQiOjYxfQ.axDF3Q..."]}
+```
 
 ---
 
-## 通知与确认 🔜（Day 6）
+## 通知与确认 ✅（Day 6）
 
-### `POST /api/notifications/send` 🔜
-批量发送（Mock 打印 + 写表），带重试与状态记录。
+### `GET /api/notifications?lesson_id=226` ✅
+查某节课的通知历史（改课会重发，历史不覆盖）。
 
-### `POST /api/notifications/mock-receipt` 🔜
-模拟学员回执：`{"lesson_id": 12, "action": "confirm"}` → 回写课程状态为 `student 已确认`。
+### `POST /api/notifications/mock-receipt` ✅
+模拟学员回执，不走链接也能确认：
 
-### `GET /confirm/{token}` 🔜
-学员确认页（公开接口，签名 token，一次性）。token 失效 → 400 + 提示联系教练。
+```jsonc
+{"lesson_id": 226}  →  {"lesson_id": 226, "confirmed": true, "confirmed_at": "2026-12-03T09:29:48+08:00"}
+```
+
+### `GET /confirm/{token}` ✅ / `POST /confirm/{token}` ✅
+学员确认页（HTML，公开接口）：
+- token 用 `itsdangerous` 签名，7 天有效；
+- 已确认过再点 → 提示"已确认"，不改状态；
+- 过期/被篡改 → 400 页面提示联系教练。
+
+---
+
+## 多模态入口 ✅（Day 6，模型可 Mock）
+
+### `POST /api/vision/extract-address` ✅
+`multipart/form-data` 上传地址截图 → 提取地址 → geocode：
+
+```jsonc
+{"address": "北京市海淀区中关村大街27号", "lng": 116.316334, "lat": 39.977704,
+ "provider": "mock", "filename": "addr.png"}
+```
+
+### `POST /api/asr/transcribe` ✅
+上传语音（≤10MB）→ 识别文本（P0 为 Mock，下游走与文字相同的链路）：
+
+```jsonc
+{"text": "帮我查一下明天有几节课", "provider": "mock", "note": "ASR 为 Mock…"}
+```
 
 ---
 
