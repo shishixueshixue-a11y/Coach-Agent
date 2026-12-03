@@ -58,30 +58,31 @@ const routeIds = computed(() => {
   return activePlan.value.stops.map((s) => s.student_id)
 })
 
-const rows = computed(() => {
+function weekLabel(iso) {
+  const d = new Date(`${iso}T00:00:00+08:00`)
+  return `周${'日一二三四五六'[d.getDay()]}`
+}
+
+// 按天分组，而不是把「日期/时间/学员/时长/通勤」摊成一张宽表：
+// 手机上横滑看表很难受，竖排每天一块更像日程本。
+const dayGroups = computed(() => {
   if (!result.value) return []
   const days = activeDay.value === 'all' ? daysWithStops.value : activePlan.value ? [activePlan.value] : []
-  const list = []
-  for (const day of days) {
-    day.stops.forEach((stop, idx) => {
-      list.push({
-        date: day.date,
-        order: idx + 1,
-        travel: day.travel_minutes,
-        studentId: stop.student_id,
-        student: stop.student_name,
-        start: minutesLabel(stop.start_minute),
-        end: minutesLabel(stop.end_minute),
-        duration: stop.duration_minutes
-      })
-    })
-  }
-  return list
+  return days.map((day) => ({
+    date: day.date,
+    week: weekLabel(day.date),
+    travel: day.travel_minutes,
+    stops: (day.stops || []).map((stop, idx) => ({
+      key: `${day.date}-${stop.student_id}`,
+      order: idx + 1,
+      studentId: stop.student_id,
+      student: stop.student_name,
+      start: minutesLabel(stop.start_minute),
+      end: minutesLabel(stop.end_minute),
+      duration: stop.duration_minutes
+    }))
+  }))
 })
-
-function rowClass({ row }) {
-  return String(row.studentId) === String(activeStudentId.value) ? 'is-active' : ''
-}
 
 async function loadStudents() {
   try {
@@ -348,24 +349,32 @@ onMounted(loadStudents)
               </button>
             </div>
 
-            <div class="table-wrap">
-              <el-table :data="rows" size="small" :row-class-name="rowClass" @row-click="(row) => focusStudent(row.studentId)">
-                <el-table-column label="日期" width="88">
-                  <template #default="{ row }">{{ row.date.slice(5) }}</template>
-                </el-table-column>
-                <el-table-column prop="order" label="#" width="44" />
-                <el-table-column label="时间" width="104">
-                  <template #default="{ row }">{{ row.start }}–{{ row.end }}</template>
-                </el-table-column>
-                <el-table-column prop="student" label="学员" width="86" />
-                <el-table-column label="时长" width="70">
-                  <template #default="{ row }">{{ row.duration }}′</template>
-                </el-table-column>
-                <el-table-column label="当天通勤" width="92">
-                  <template #default="{ row }">{{ row.travel }}′</template>
-                </el-table-column>
-              </el-table>
+            <div class="day-list">
+              <section v-for="g in dayGroups" :key="g.date" class="day-block">
+                <header class="day-head">
+                  <span class="day-date">{{ g.date.slice(5) }}</span>
+                  <span class="day-week">{{ g.week }}</span>
+                  <span class="day-travel">通勤 {{ g.travel }}′</span>
+                </header>
+
+                <ul class="stops">
+                  <li
+                    v-for="s in g.stops"
+                    :key="s.key"
+                    class="stop"
+                    :class="{ active: String(s.studentId) === String(activeStudentId) }"
+                    @click="focusStudent(s.studentId)"
+                  >
+                    <span class="stop-order">{{ s.order }}</span>
+                    <span class="stop-time">{{ s.start }}–{{ s.end }}</span>
+                    <span class="stop-name">{{ s.student }}</span>
+                    <span class="stop-dur">{{ s.duration }}′</span>
+                  </li>
+                </ul>
+              </section>
             </div>
+
+            <p v-if="dayGroups.length === 0" class="meta tip">这段时间没有排出的课程。</p>
 
             <p class="meta tip">
               通勤 = 每段驾车时间 + 10 分钟缓冲，不含最后一节课之后开回家的那段；地图上显示的是
@@ -513,6 +522,104 @@ onMounted(loadStudents)
   background: var(--ink);
   border-color: var(--ink);
   color: #fff;
+}
+
+/* 按天分组的日程块：竖排阅读，比 5 列宽表在手机上友好 */
+.day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.day-block {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.day-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.day-date {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.day-week {
+  color: var(--muted);
+}
+
+.day-travel {
+  margin-left: auto;
+  color: var(--ink-2);
+}
+
+.stops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.stop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.stop:first-child {
+  border-top: 0;
+}
+
+.stop:hover {
+  background: var(--surface-2);
+}
+
+.stop.active {
+  background: #f1f4f9;
+}
+
+.stop-order {
+  width: 16px;
+  flex: 0 0 16px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stop-time {
+  flex: 0 0 auto;
+  min-width: 84px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.stop-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stop-dur {
+  flex: 0 0 auto;
+  color: var(--ink-2);
+  font-size: 12px;
 }
 
 .table-wrap {
