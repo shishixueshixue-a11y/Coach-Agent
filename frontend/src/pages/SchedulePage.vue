@@ -498,16 +498,19 @@ onMounted(loadStudents)
 </template>
 
 <style scoped>
-/* 选中的学员全部展示姓名，不折叠成 +N；放不下就换行 */
+
+/* 选中的学员全部展示姓名，不折叠成 +N；单行垂直居中，多了自动换行 */
 .student-select :deep(.el-select__wrapper) {
-  align-items: flex-start;
+  align-items: center;
   min-height: 40px;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding-top: 5px;
+  padding-bottom: 5px;
 }
 
 .student-select :deep(.el-select__selection) {
   flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
   gap: 4px;
 }
 
@@ -521,22 +524,6 @@ onMounted(loadStudents)
   gap: 10px;
 }
 
-/* 选中的学员全部展示姓名，不折叠成 +N；放不下就换行 */
-.student-select :deep(.el-select__wrapper) {
-  align-items: flex-start;
-  min-height: 40px;
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-
-.student-select :deep(.el-select__selection) {
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.student-select :deep(.el-tag) {
-  max-width: none;
-}
 
 .head-center {
   justify-content: center;
