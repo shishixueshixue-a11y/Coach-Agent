@@ -98,6 +98,33 @@ STUDENTS = [
 ]
 
 
+# 结构化时间偏好（给求解器用）。上面 STUDENTS 里的 hard/soft 是"给人看的原文"，
+# 这一份是"给 CP-SAT 用的条件"。Day 6 由 LLM 从原文生成，现在还靠手工维护。
+# 字段：allowed_days（ISO 周几）、allowed_window（允许时段）、preferred_window（偏好时段）
+AVAILABILITY = {
+    "李明": {
+        "allowed_days": [1, 3, 5],
+        "allowed_window": ["08:00", "18:00"],
+        "preferred_window": ["14:00", "18:00"],
+    },
+    "王芳": {"preferred_window": ["09:00", "12:00"]},
+    "张伟": {
+        "allowed_days": [2, 4],
+        "allowed_window": ["09:00", "17:00"],
+    },
+    "刘洋": {
+        "allowed_days": [1, 2, 3, 4, 5],
+        "allowed_window": ["18:00", "20:00"],
+        "preferred_window": ["18:00", "20:00"],
+    },
+    "陈静": {"preferred_window": ["12:00", "18:00"]},
+    "赵强": {
+        "allowed_days": [3, 6],
+        "allowed_window": ["08:00", "20:00"],
+    },
+}
+
+
 def _at(day: date, hour: int, minute: int = 0) -> datetime:
     return datetime.combine(day, time(hour, minute), tzinfo=CST)
 
@@ -147,6 +174,7 @@ def seed() -> None:
                 preferred_duration=item["preferred_duration"],
                 time_preference_hard=item["time_preference_hard"],
                 time_preference_soft=item["time_preference_soft"],
+                availability=AVAILABILITY.get(item["name"]),
                 note=item["note"],
             )
             db.add(student)

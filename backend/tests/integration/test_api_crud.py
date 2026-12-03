@@ -140,3 +140,27 @@ def test_confirmed_lesson_update_reverts_to_pending(client: TestClient) -> None:
 
     assert patched.status_code == 200
     assert patched.json()["status"] == "pending"
+
+
+def test_solve_schedule_endpoint(client: TestClient) -> None:
+    """排课接口：返回 200 + solved，且结果被 validator 复核通过。"""
+    first = create_student(client, name="甲", phone="13900000001")
+    second = create_student(client, name="乙", phone="13900000002")
+
+    response = client.post(
+        "/api/schedules/solve",
+        json={
+            "start_date": "2027-07-05",  # 周一
+            "end_date": "2027-07-11",  # 周日
+            "student_ids": [first["id"], second["id"]],
+            "weekly_freq": 1,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] in {"optimal", "feasible"}
+    assert body["violations"] == []
+    assert body["schedule_id"] > 0
+    assert body["total_travel_minutes"] is not None
+    assert len(body["days"]) == 7

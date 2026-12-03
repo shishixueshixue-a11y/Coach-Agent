@@ -1,0 +1,166 @@
+"""求解器测试：可行性、约束生效、独立性、无解可解释、目标值自洽。
+
+测试用固定的整周（周一到周日），因为"整周必须排够 weekly_freq 节"这条约束
+只在完整周生效；用 3 天窗口会让模型合法地一节课都不排，测试就失去意义。
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.models import Student
+from app.scheduling.service import solve_and_persist
+from app.scheduling.types import SolveRequest
+
+# 2027-03-01 是周一，07 是周日 —— 固定日期避免"跑测试那天恰好跨周"
+WEEK_START = date(2027, 3, 1)
+WEEK_END = date(2027, 3, 7)
+
+
+def make_student(
+    db: Session,
+    coach_id: int,
+    name: str,
+    phone: str,
+    lng: float,
+    lat: float,
+    duration: int = 60,
+    availability: dict | None = None,
+) -> Student:
+    student = Student(
+        coach_id=coach_id,
+        name=name,
+        phone=phone,
+        address=f"{name}的地址",
+        city="北京",
+        lng=lng,
+        lat=lat,
+        preferred_duration=duration,
+        availability=availability,
+    )
+    db.add(student)
+    db.commit()
+    return student
+
+
+def request_for(coach_id: int, students: list[Student], **overrides) -> SolveRequest:
+    payload = {
+        "coach_id": coach_id,
+        "start_date": WEEK_START,
+        "end_date": WEEK_END,
+        "student_ids": [s.id for s in students],
+        "weekly_freq": 1,
+        "seed": 7,
+        "max_seconds": 10.0,
+    }
+    payload.update(overrides)
+    return SolveRequest(**payload)
+
+
+def test_solves_week_and_each_student_once(db: Session, coach) -> None:
+    students = [
+        make_student(db, coach.id, "甲", "13900000001", 116.48, 39.99),
+        make_student(db, coach.id, "乙", "13900000002", 116.32, 39.98, duration=90),
+        make_student(db, coach.id, "丙", "13900000003", 116.66, 39.91, duration=120),
+    ]
+
+    schedule, result, violations = solve_and_persist(db, request_for(coach.id, students))
+
+    assert result.status == "optimal"
+    assert violations == [], violations
+    assert schedule.status == "solved"
+    assert schedule.objective_value == result.objective_value
+    assert result.solve_seconds < 30
+
+    scheduled = [stop.student_id for day in result.days for stop in day.stops]
+    assert sorted(scheduled) == sorted(s.id for s in students), "每人恰好一节"
+
+
+def test_availability_keeps_lesson_on_allowed_day(db: Session, coach) -> None:
+    only_monday = make_student(
+        db,
+        coach.id,
+        "只周一",
+        "13900000011",
+        116.48,
+        39.99,
+        availability={"allowed_days": [1]},
+    )
+
+    _schedule, result, violations = solve_and_persist(db, request_for(coach.id, [only_monday]))
+
+    assert result.status == "optimal"
+    assert violations == []
+    days = [day for day in result.days if day.stops]
+    assert len(days) == 1
+    assert days[0].date.isoweekday() == 1
+
+
+def test_infeasible_when_no_allowed_day_in_range(db: Session, coach) -> None:
+    only_sunday = make_student(
+        db,
+        coach.id,
+        "只周日",
+        "13900000021",
+        116.48,
+        39.99,
+        availability={"allowed_days": [7]},
+    )
+    other = make_student(db, coach.id, "其他人", "13900000022", 116.32, 39.98)
+
+    # 周期只到周六，排除周日
+    request = request_for(coach.id, [only_sunday, other], end_date=date(2027, 3, 6))
+    _schedule, result, _violations = solve_and_persist(db, request)
+
+    assert result.status == "infeasible", "周日学员不该被悄悄跳过"
+    reasons = " ".join(item.reason for item in result.infeasible)
+    assert "只周日" in reasons or "星期" in reasons
+
+
+def test_objective_equals_travel_plus_penalty(db: Session, coach) -> None:
+    student = make_student(
+        db,
+        coach.id,
+        "偏好下午",
+        "13900000031",
+        116.32,
+        39.98,
+        availability={"preferred_window": ["14:00", "18:00"]},
+    )
+
+    _schedule, result, violations = solve_and_persist(db, request_for(coach.id, [student]))
+
+    assert result.status == "optimal"
+    assert violations == []
+    assert result.objective_value == (result.total_travel_minutes or 0) + (
+        result.preference_penalty or 0
+    )
+
+
+def test_inactive_student_excluded_with_reason(db: Session, coach) -> None:
+    active = make_student(db, coach.id, "活跃", "13900000041", 116.48, 39.99)
+    paused = make_student(db, coach.id, "暂停", "13900000042", 116.32, 39.98)
+    paused.status = "paused"
+    db.commit()
+
+    _schedule, result, _violations = solve_and_persist(db, request_for(coach.id, [active, paused]))
+
+    assert result.status in {"optimal", "feasible"}
+    assert all(item.student_id != paused.id for day in result.days for item in day.stops)
+    assert any(item.student_id == paused.id for item in result.infeasible)
+
+
+def test_invalid_request_rejected(db: Session, coach) -> None:
+    with pytest.raises(ValueError):
+        solve_and_persist(
+            db,
+            SolveRequest(
+                coach_id=coach.id,
+                start_date=WEEK_END,
+                end_date=WEEK_START,  # 结束早于开始
+                student_ids=[1],
+            ),
+        )

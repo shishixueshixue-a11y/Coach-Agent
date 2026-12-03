@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -59,6 +60,10 @@ class Student(TimestampMixin, Base):
     # 时间偏好：硬性（必须满足，如"仅周一三五 8:00-18:00"）与软性（加权偏离）
     time_preference_hard: Mapped[str | None] = mapped_column(Text)
     time_preference_soft: Mapped[str | None] = mapped_column(Text)
+    # 上面两列是"给人和 LLM 看的原文"；这一列是"给求解器用的结构化条件"
+    # 形如 {"allowed_days":[1,3,5],"allowed_window":["08:00","18:00"],
+    #       "preferred_window":["14:00","18:00"]}
+    availability: Mapped[dict | None] = mapped_column(JSONB)
     note: Mapped[str | None] = mapped_column(Text)
 
     coach: Mapped["Coach"] = relationship(back_populates="students")  # noqa: F821
