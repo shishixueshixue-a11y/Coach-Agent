@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import health, lessons, students
 from app.config import get_settings
+from app.providers.map.errors import MapServiceError
 from app.services.errors import AppError
 
 settings = get_settings()
@@ -34,6 +35,24 @@ async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
     就弹二次确认框），而不是靠解析中文文案。
     """
     return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+
+
+@app.exception_handler(MapServiceError)
+async def handle_map_error(_request: Request, exc: MapServiceError) -> JSONResponse:
+    """地图服务不可用时返回 503，而不是 500。
+
+    503 的语义是"依赖的外部服务暂时不可用，稍后重试可能成功"，
+    这跟"我们的代码有 bug"（500）是两回事。带上 infocode 方便运维判断
+    是配额（10003/10004）还是 Key（10001/10009）问题。
+    """
+    return JSONResponse(
+        status_code=503,
+        content={
+            "code": "MAP_SERVICE_UNAVAILABLE",
+            "message": exc.message,
+            "details": {"infocode": exc.infocode} if exc.infocode else {},
+        },
+    )
 
 
 app.include_router(health.router, prefix="/api")

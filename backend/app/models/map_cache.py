@@ -28,7 +28,9 @@ class MapCache(TimestampMixin, Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
-        CheckConstraint("kind IN ('geocode','route','matrix')", name="ck_map_cache_kind"),
+        # kind 的取值必须与 MapCacheStore 用的常量一致：
+        # geocode=地址→坐标，travel=两点驾车分钟，matrix=批量矩阵预热结果
+        CheckConstraint("kind IN ('geocode','travel','matrix')", name="ck_map_cache_kind"),
         Index("ix_map_cache_kind", "kind"),
     )
 

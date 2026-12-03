@@ -66,7 +66,9 @@ STUDENTS = [
     {
         "name": "刘洋",
         "phone": "13800138004",
-        "address": "北京市通州区万达广场",
+        # 必须写全「新华西街58号」：只写「通州区万达广场」会被高德匹配到朝阳区
+        # 那个万达（偏 14 公里），排课的通勤时间会整体失真。
+        "address": "北京市通州区新华西街58号万达广场",
         "purchased_minutes": 360,
         "preferred_duration": 90,
         "time_preference_hard": "工作日 18:00 以后或周末",

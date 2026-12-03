@@ -3,16 +3,25 @@
 关键设计：**每个测试跑在一个外层事务里，结束回滚**。
 这样测试可以随便 commit（service 内部也会 flush），但库里的种子数据一行都不会变，
 下次跑测试还是干净的 —— 不需要 truncate，也不需要独立的测试库。
+
+另一个关键点：测试**必须**用 Mock 地图。.env 里配的是 amap，如果测试跟着走，
+每跑一次 pytest 就消耗几十次高德配额，而且断网就全红。所以这里在 import app 之前
+把进程环境变量钉成 mock —— 环境变量优先级高于 .env，这招覆盖得住。
 """
 
 from __future__ import annotations
 
-import pytest
-from sqlalchemy.orm import Session
+import os
 
-from app.db.session import engine
-from app.models import Coach, Student
-from app.providers.map.mock import MockMapProvider
+# 必须在 import app.* 之前设置：get_settings() 有 lru_cache，第一次读就定终生了
+os.environ["MAP_PROVIDER"] = "mock"
+
+import pytest  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
+
+from app.db.session import engine  # noqa: E402
+from app.models import Coach, Student  # noqa: E402
+from app.providers.map.mock import MockMapProvider  # noqa: E402
 
 
 @pytest.fixture
