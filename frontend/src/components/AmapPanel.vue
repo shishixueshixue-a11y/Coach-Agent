@@ -38,26 +38,32 @@ const ordered = computed(() => {
   return orderedList.length ? orderedList : props.points
 })
 
-// 画线用：一天的行程是 出发地 → 学员1 → 学员2 → … → 出发地
-const drawPoints = computed(() => {
-  const list = ordered.value
-  if (!list.length || !props.routeIds.length) return list
-  const depot = props.points.find((p) => String(p.id) === 'depot')
-  if (!depot || list.some((p) => String(p.id) === 'depot')) return list
-  // 高德静态图最多 10 个点：学员太多时先放弃"回程"那一段，至少去程还能看
-  const roundTrip = [depot, ...list, depot]
-  return roundTrip.length <= 10 ? roundTrip : [depot, ...list]
-})
-
 const letter = (index) => String.fromCharCode(65 + index)
 
+// 画线用：家（教练出发地）→ 学员1 → 学员2 → … → 最后一名学员。
+// 收工后不再规划返程：那一段既不接单也不产生通勤约束，画出来只会让图看着像在绕圈。
+const mapPoints = computed(() => {
+  const list = ordered.value
+  if (!list.length) return []
+  if (!props.routeIds.length) return list // "全部"视图：points 本身已含出发地
+  const depot = props.points.find((p) => String(p.id) === 'depot')
+  if (!depot || list.some((p) => String(p.id) === 'depot')) return list
+  // 高德静态图最多 10 个点：超了就从最后一名学员开始截断
+  return [depot, ...list].slice(0, 10)
+})
+
+// 出发地标"家"，学员按 A/B/C 顺序编号
+const mapLabels = computed(() => {
+  let seq = 0
+  return mapPoints.value.map((p) => (String(p.id) === 'depot' ? '家' : letter(seq++)))
+})
+
 const staticUrl = computed(() => {
-  if (!drawPoints.value.length) return ''
-  const pts = drawPoints.value.map((p) => `${p.lng},${p.lat}`).join(';')
-  const labels = ordered.value.map((_, i) => letter(i)).join(',')
+  if (!mapPoints.value.length) return ''
+  const pts = mapPoints.value.map((p) => `${p.lng},${p.lat}`).join(';')
   const params = new URLSearchParams({
     points: pts,
-    labels,
+    labels: mapLabels.value.join(','),
     size: '640*360',
     zoom: '10',
     draw_path: 'true',
@@ -71,8 +77,8 @@ const routeSummary = computed(() => {
   const info = routeInfo.value
   if (!info) return ''
   const km = (info.distance_m / 1000).toFixed(1)
-  // 强调"不含缓冲"：卡片里的"总通勤"是每段各加 10 分钟冗余后的值，两个数不该被拿来对账
-  return `${km} km · 驾车约 ${info.duration_minutes} 分钟（不含缓冲）`
+  // 两个"分钟"的口径不同，必须写清楚：这里是纯驾车时间，卡片里的"总通勤"每段还加了 10 分钟缓冲
+  return `从家出发 ${km} km · 驾车约 ${info.duration_minutes} 分钟（不含返程与缓冲）`
 })
 
 function onImgError() {
@@ -80,7 +86,8 @@ function onImgError() {
   imgLoading.value = false
 }
 
-async function loadRoute() {  const pts = drawPoints.value
+async function loadRoute() {
+  const pts = mapPoints.value
   if (pts.length < 2) {
     routePath.value = []
     routeInfo.value = null
@@ -136,7 +143,7 @@ function render() {
     map.remove(overlays)
     overlays = []
   }
-  const points = ordered.value
+  const points = mapPoints.value
   const straight = points.map((p) => [p.lng, p.lat])
   const path = routePath.value.length >= 2 ? routePath.value : straight
 
@@ -155,14 +162,14 @@ function render() {
 
   points.forEach((p, index) => {
     const isActive = String(p.id) === String(props.activeId)
+    const isDepot = String(p.id) === 'depot'
+    const text = isDepot ? '家 · 出发地' : `${mapLabels.value[index]} · ${p.name}`
     const marker = new window.AMap.Marker({
       position: [p.lng, p.lat],
-      title: p.name,
+      title: text,
       zIndex: isActive ? 200 : 100,
       label: {
-        content: `<span class="amap-label ${isActive ? 'is-active' : ''}">${letter(
-          index
-        )} · ${p.name}</span>`,
+        content: `<span class="amap-label ${isActive ? 'is-active' : ''} ${isDepot ? 'is-depot' : ''}">${text}</span>`,
         direction: 'top',
         offset: new window.AMap.Pixel(0, -2)
       }
@@ -263,7 +270,7 @@ onBeforeUnmount(() => {
             ? routeSummary
             : interactive
               ? '可拖拽、缩放，点标记或下方姓名可定位学员'
-              : '含返程的完整行程（出发地 → … → 出发地），沿真实道路绘制'
+              : '从家出发，到当天最后一名学员为止（不含返程），沿真实道路绘制'
         }}
       </p>
     </template>
@@ -396,5 +403,11 @@ onBeforeUnmount(() => {
   background: #141414;
   border-color: #141414;
   color: #fff;
+}
+
+/* 出发地（教练家）：和学员标记区分开 */
+.amap-label.is-depot {
+  border-style: dashed;
+  color: #55554f;
 }
 </style>
