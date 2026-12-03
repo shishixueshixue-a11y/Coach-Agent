@@ -112,7 +112,9 @@ async function solve() {
       start_date: range.value[0],
       end_date: range.value[1],
       student_ids: selected.value,
-      weekly_freq: weeklyFreq.value
+      weekly_freq: weeklyFreq.value,
+      // 通勤只算"路上要花的时间"：缓冲照算，但最后一节课之后开回家不算
+      return_to_depot: false
     })
     result.value = data
     const first = (data.days || []).find((d) => d.stops && d.stops.length)
@@ -366,8 +368,8 @@ onMounted(loadStudents)
             </div>
 
             <p class="meta tip">
-              通勤 = 每段驾车时间 + 10 分钟缓冲，并计入返回出发地；地图上显示的是去程纯驾车时间，
-              所以「当天通勤」会比地图上的数字大。
+              通勤 = 每段驾车时间 + 10 分钟缓冲，不含最后一节课之后开回家的那段；地图上显示的是
+              去程纯驾车时间，所以「当天通勤」会比地图数字多出缓冲时间。
             </p>
             <p class="meta tip">点地图标记或表格行可高亮对应学员；切换上面的日期可看当天路线。</p>
 
