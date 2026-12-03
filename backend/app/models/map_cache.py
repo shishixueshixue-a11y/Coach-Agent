@@ -29,8 +29,9 @@ class MapCache(TimestampMixin, Base):
 
     __table_args__ = (
         # kind 的取值必须与 MapCacheStore 用的常量一致：
-        # geocode=地址→坐标，travel=两点驾车分钟，matrix=批量矩阵预热结果
-        CheckConstraint("kind IN ('geocode','travel','matrix')", name="ck_map_cache_kind"),
+        # geocode=地址→坐标，travel=两点驾车分钟，matrix=批量矩阵预热结果，
+        # route=两点驾车折线（画图用，带方向，不能与 travel 共用键）
+        CheckConstraint("kind IN ('geocode','travel','matrix','route')", name="ck_map_cache_kind"),
         Index("ix_map_cache_kind", "kind"),
     )
 

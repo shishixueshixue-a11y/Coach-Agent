@@ -238,3 +238,48 @@ Base URL：`http://127.0.0.1:8000`（开发时前端走 Vite 代理 → `localho
 ### `GET /api/health` ✅
 
 `{"status": "ok", "db": "ok"}`；数据库不可达返回 503 `{"status": "degraded", "db": "down"}`，供容器 healthcheck 与云监控使用。
+
+---
+
+## 地图与路径
+
+### `GET /api/map/static-map` ✅
+
+服务端代理高德静态图，前端只拿同源图片，Web 服务 Key 不出浏览器。
+
+| 参数 | 说明 |
+|---|---|
+| `points` | `lng,lat;lng,lat;...`，最多 10 个点 |
+| `labels` | 逗号分隔，如 `A,B,C` |
+| `draw_path` | 是否按顺序连线，默认 `true` |
+| `mode` | `line`（默认，直接连点）或 **`route`（逐段驾车规划后沿道路绘制）** |
+| `size` / `zoom` | 出图尺寸与缩放级别 |
+
+`mode=route` 时后端会逐段调 `/v3/direction/driving`、拼接折线并抽稀（≤400 点），
+结果同时进 `map_cache`（`kind='route'`），同一对起终点只花一次配额。
+
+### `POST /api/map/route` ✅
+
+给交互地图（高德 JS API）用的折线接口。
+
+```jsonc
+// 请求：按行程顺序给点，出发地 → 学员1 → … → 出发地
+{"points": [[116.4815, 39.9964], [116.3300, 39.9850], [116.6575, 39.9096]]}
+```
+
+```jsonc
+// 响应
+{
+  "polyline": [[116.4815, 39.9964], ...],   // 已抽稀，可直接画 Polyline
+  "distance_m": 52112,
+  "duration_s": 4487,
+  "duration_minutes": 75,
+  "legs": [{"index": 0, "distance_m": 16650, "duration_s": 1541, "raw_points": 222}],
+  "raw_points": 611,                         // 抽稀前
+  "tolerance": 1e-5                          // 实际用的抽稀容差
+}
+```
+
+- 少于 2 个点 → 422；坐标越界 → 422。
+- 高德失败 → 503 `MAP_SERVICE_UNAVAILABLE`，前端应回退成直线连线而不是白屏。
+- 折线**有方向**：A→B 与 B→A 分开缓存，不能共用（单行道/匝道）。

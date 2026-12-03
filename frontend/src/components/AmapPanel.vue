@@ -1,12 +1,15 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+import { api } from '../api/client'
+
 /**
  * 地图面板：
  * - 有 VITE_AMAP_JS_KEY → 加载高德 JS API，真正可拖拽/缩放/点标记；
  * - 没有 → 回退到服务端渲染的静态图（同一个 Web 服务 Key，兜底可用）。
  *
- * 两条路径都画同一份点位与连线，交互上的差别只在"能不能缩放/点图"。
+ * 两条路径画的是**同一条真实驾车路线**：静态图由后端把折线揉进 paths，
+ * 交互图由前端拿 /api/map/route 的折线自己画，所以看起来完全一致。
  */
 const props = defineProps({
   points: { type: Array, default: () => [] }, // [{id,name,lng,lat}]
@@ -21,9 +24,13 @@ const interactive = Boolean(jsKey)
 
 const containerRef = ref(null)
 const imgFailed = ref(false)
+const imgLoading = ref(true)
 const ready = ref(false)
+const routePath = ref([]) // 真实驾车折线 [[lng,lat],...]
+const routeInfo = ref(null) // {distance_m, duration_minutes}
 let map = null
 let overlays = []
+let routeSeq = 0
 
 const ordered = computed(() => {
   const byId = new Map(props.points.map((p) => [String(p.id), p]))
@@ -31,21 +38,70 @@ const ordered = computed(() => {
   return orderedList.length ? orderedList : props.points
 })
 
+// 画线用：一天的行程是 出发地 → 学员1 → 学员2 → … → 出发地
+const drawPoints = computed(() => {
+  const list = ordered.value
+  if (!list.length || !props.routeIds.length) return list
+  const depot = props.points.find((p) => String(p.id) === 'depot')
+  if (!depot || list.some((p) => String(p.id) === 'depot')) return list
+  // 高德静态图最多 10 个点：学员太多时先放弃"回程"那一段，至少去程还能看
+  const roundTrip = [depot, ...list, depot]
+  return roundTrip.length <= 10 ? roundTrip : [depot, ...list]
+})
+
 const letter = (index) => String.fromCharCode(65 + index)
 
 const staticUrl = computed(() => {
-  if (!ordered.value.length) return ''
-  const pts = ordered.value.map((p) => `${p.lng},${p.lat}`).join(';')
+  if (!drawPoints.value.length) return ''
+  const pts = drawPoints.value.map((p) => `${p.lng},${p.lat}`).join(';')
   const labels = ordered.value.map((_, i) => letter(i)).join(',')
   const params = new URLSearchParams({
     points: pts,
     labels,
-    size: '720*420',
+    size: '640*360',
     zoom: '10',
-    draw_path: 'true'
+    draw_path: 'true',
+    // route = 服务端逐段规划后按真实道路画线，不再是两点直线
+    mode: 'route'
   })
   return `/api/map/static-map?${params.toString()}`
 })
+
+const routeSummary = computed(() => {
+  const info = routeInfo.value
+  if (!info) return ''
+  const km = (info.distance_m / 1000).toFixed(1)
+  // 强调"不含缓冲"：卡片里的"总通勤"是每段各加 10 分钟冗余后的值，两个数不该被拿来对账
+  return `${km} km · 驾车约 ${info.duration_minutes} 分钟（不含缓冲）`
+})
+
+function onImgError() {
+  imgFailed.value = true
+  imgLoading.value = false
+}
+
+async function loadRoute() {  const pts = drawPoints.value
+  if (pts.length < 2) {
+    routePath.value = []
+    routeInfo.value = null
+    return
+  }
+  const seq = ++routeSeq
+  try {
+    const { data } = await api.post('/map/route', {
+      points: pts.map((p) => [p.lng, p.lat])
+    })
+    if (seq !== routeSeq) return
+    routePath.value = data.polyline
+    routeInfo.value = data
+  } catch {
+    // 路径规划失败不该挡住页面：退回直线连线，至少能看到点的相对位置
+    if (seq !== routeSeq) return
+    routePath.value = pts.map((p) => [p.lng, p.lat])
+    routeInfo.value = null
+  }
+  if (map) render()
+}
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -81,7 +137,8 @@ function render() {
     overlays = []
   }
   const points = ordered.value
-  const path = points.map((p) => [p.lng, p.lat])
+  const straight = points.map((p) => [p.lng, p.lat])
+  const path = routePath.value.length >= 2 ? routePath.value : straight
 
   if (path.length >= 2) {
     overlays.push(
@@ -118,20 +175,36 @@ function render() {
   if (points.length) map.setFitView(overlays, false, [48, 48, 48, 48])
 }
 
+// 换一天/换方案时 URL 变了，图片要重新拉，先把骨架屏亮出来
+watch(staticUrl, () => {
+  imgLoading.value = true
+  imgFailed.value = false
+})
+
 watch(
-  () => [props.points, props.routeIds, props.activeId],
+  () => [props.points, props.routeIds],
   () => {
-    if (interactive && ready.value) render()
+    if (interactive) loadRoute()
   },
   { deep: true }
 )
 
+// 高亮切换不需要重算路线，重画图层就行
+watch(
+  () => props.activeId,
+  () => {
+    if (interactive && ready.value) render()
+  }
+)
+
 onMounted(() => {
   if (interactive) {
-    initMap().catch(() => {
-      // JS API 失败（Key 类型不对/网络）时静默回退静态图
-      imgFailed.value = false
-    })
+    initMap()
+      .then(() => loadRoute())
+      .catch(() => {
+        // JS API 失败（Key 类型不对/网络）时静默回退静态图
+        imgFailed.value = false
+      })
   }
 })
 
@@ -152,17 +225,22 @@ onBeforeUnmount(() => {
     <template v-else>
       <div v-if="interactive" ref="containerRef" class="canvas" />
 
-      <img
-        v-else-if="!imgFailed"
-        class="canvas static"
-        :src="staticUrl"
-        alt="学员分布与当天路线"
-        loading="lazy"
-        @error="imgFailed = true"
-      />
-
-      <div v-else class="placeholder">
-        <span class="meta">地图加载失败，请检查 AMAP_KEY 是否有效</span>
+      <div v-else class="frame">
+        <img
+          v-if="!imgFailed"
+          class="canvas static"
+          :src="staticUrl"
+          alt="学员分布与当天路线"
+          loading="lazy"
+          @load="imgLoading = false"
+          @error="onImgError"
+        />
+        <div v-if="imgLoading && !imgFailed" class="canvas skeleton">
+          <span class="meta">正在规划路线…</span>
+        </div>
+        <div v-if="imgFailed" class="placeholder">
+          <span class="meta">地图加载失败，请检查 AMAP_KEY 是否有效</span>
+        </div>
       </div>
 
       <div class="chips">
@@ -181,9 +259,11 @@ onBeforeUnmount(() => {
 
       <p class="meta hint">
         {{
-          interactive
-            ? '可拖拽、缩放，点标记或下方姓名可定位学员'
-            : '服务端渲染的静态地图：点下方姓名可高亮对应课程'
+          routeSummary
+            ? routeSummary
+            : interactive
+              ? '可拖拽、缩放，点标记或下方姓名可定位学员'
+              : '沿真实道路绘制的驾车路径：点下方姓名可高亮对应课程'
         }}
       </p>
     </template>
@@ -209,6 +289,31 @@ onBeforeUnmount(() => {
 .canvas.static {
   object-fit: cover;
   display: block;
+}
+
+/* 静态图要等服务端逐段规划 + 高德出图，首屏 2~3 秒，用骨架屏占位 */
+.frame {
+  position: relative;
+}
+
+.skeleton {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(100deg, var(--surface-2) 30%, #efefea 50%, var(--surface-2) 70%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
 }
 
 .placeholder {

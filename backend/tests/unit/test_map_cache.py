@@ -135,4 +135,4 @@ def test_unknown_kind_rejected_before_hitting_db(db) -> None:
 
     store = MapCacheStore(session_factory=lambda: _SharedSession(db))
     with pytest.raises(ValueError, match="未知的缓存类型"):
-        store.put("route", "amap:v1:route:x", {"minutes": 1}, ttl_seconds=60)
+        store.put("polygon", "amap:v1:polygon:x", {"minutes": 1}, ttl_seconds=60)

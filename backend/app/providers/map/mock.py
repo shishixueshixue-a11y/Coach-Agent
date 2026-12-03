@@ -12,7 +12,7 @@
 import hashlib
 import math
 
-from app.providers.map.base import GeoPoint
+from app.providers.map.base import GeoPoint, RouteResult
 
 EARTH_RADIUS_KM = 6371.0
 ROAD_FACTOR = 1.4  # 直线 → 实际路网的绕行系数
@@ -79,3 +79,29 @@ class MockMapProvider:
         km = haversine_km(a, b) * ROAD_FACTOR
         minutes = math.ceil(km / SPEED_KMH * 60)
         return max(minutes, MIN_MINUTES) + self.buffer_minutes
+
+    def driving_route(self, a: GeoPoint, b: GeoPoint) -> RouteResult:
+        """离线折线：起点到终点插值 12 个点，中间略偏离直线，模拟"绕路"的观感。
+
+        真实高德返回的是沿道路的上百个点；Mock 只需要形状合理、可复现，
+        让前端在没有 Key 时也能跑通"多段拼接 + 抽稀"的整条链路。
+        """
+        if a == b:
+            return RouteResult(points=[(a.lng, a.lat)], distance_m=0, duration_s=0)
+
+        steps = 12
+        points: list[tuple[float, float]] = []
+        for i in range(steps + 1):
+            t = i / steps
+            # 二次曲线：两端贴合起终点，中间最多偏移直线距离的 3%
+            bend = math.sin(math.pi * t) * 0.03
+            lng = a.lng + (b.lng - a.lng) * t + bend * (b.lat - a.lat)
+            lat = a.lat + (b.lat - a.lat) * t - bend * (b.lng - a.lng)
+            points.append((round(lng, 6), round(lat, 6)))
+
+        km = haversine_km(a, b) * ROAD_FACTOR
+        return RouteResult(
+            points=points,
+            distance_m=int(km * 1000),
+            duration_s=int(km / SPEED_KMH * 3600),
+        )

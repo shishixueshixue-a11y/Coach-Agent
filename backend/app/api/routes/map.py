@@ -17,9 +17,11 @@ import time
 import httpx
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.services.errors import ServiceUnavailable, ValidationError
+from app.services.route_service import build_route_chain
 
 router = APIRouter(prefix="/map", tags=["map"])
 
@@ -27,6 +29,29 @@ STATIC_URL = "https://restapi.amap.com/v3/staticmap"
 MAX_POINTS = 10
 CACHE_TTL = 600  # 10 分钟：地址/课程不变时没必要反复烧配额
 _cache: dict[str, tuple[float, bytes]] = {}
+
+
+class RouteRequest(BaseModel):
+    """按顺序给出行程点（出发地 → 学员 1 → 学员 2 → …）。
+
+    最多 10 个点：高德静态图本身也只支持 10 个标记，更多就分天看。
+    """
+
+    points: list[list[float]] = Field(..., min_length=2, max_length=10)
+
+
+def _validate_lng_lat(points: list[list[float]]) -> list[tuple[float, float]]:
+    result: list[tuple[float, float]] = []
+    for chunk in points:
+        if len(chunk) != 2:
+            raise ValidationError("每个点必须是 [lng, lat]")
+        lng, lat = float(chunk[0]), float(chunk[1])
+        if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+            raise ValidationError(f"坐标超出范围：{lng},{lat}")
+        result.append((lng, lat))
+    if len(result) < 2:
+        raise ValidationError("至少需要两个点才能规划路线")
+    return result
 
 
 def _parse_points(raw: str) -> list[tuple[float, float]]:
@@ -47,11 +72,24 @@ def _parse_points(raw: str) -> list[tuple[float, float]]:
     return points
 
 
+@router.post("/route")
+def driving_route(payload: RouteRequest) -> dict:
+    """多段行程 → 一条沿道路的折线。
+
+    前端交互地图拿它画 Polyline；静态图在服务端内部走同一条链路，
+    保证两种模式画出来的是同一条路线。
+    """
+    return build_route_chain(_validate_lng_lat(payload.points))
+
+
 @router.get("/static-map")
 def static_map(
     points: str = Query(..., description="分号分隔的 lng,lat，例如 116.47,39.99;116.31,39.98"),
     labels: str = Query("", description="可选，逗号分隔的标签，如 A,B,C"),
     draw_path: bool = Query(True, description="是否按点位顺序连线"),
+    mode: str = Query(
+        "line", pattern="^(line|route)$", description="line=直线连线，route=真实驾车路径"
+    ),
     size: str = Query("720*420", pattern=r"^\d{3,4}\*\d{3,4}$"),
     zoom: int = Query(10, ge=4, le=17),
 ) -> Response:
@@ -77,7 +115,12 @@ def static_map(
         "key": settings.amap_key,
     }
     if draw_path and len(coords) >= 2:
-        path = ";".join(f"{lng:.6f},{lat:.6f}" for lng, lat in coords)
+        path_coords = coords
+        if mode == "route":
+            # 真实驾车路径：服务端逐段规划 + 抽稀，再交给静态图渲染
+            chain = build_route_chain(coords)
+            path_coords = [(p[0], p[1]) for p in chain["polyline"]]
+        path = ";".join(f"{lng:.6f},{lat:.6f}" for lng, lat in path_coords)
         params["paths"] = f"6,0x141414,0.85,,:{path}"
 
     cache_key = hashlib.sha256(repr(sorted(params.items())).encode("utf-8")).hexdigest()

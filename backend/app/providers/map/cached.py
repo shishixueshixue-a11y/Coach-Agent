@@ -11,11 +11,12 @@
 
 from __future__ import annotations
 
-from app.providers.map.base import GeoPoint
+from app.providers.map.base import GeoPoint, RouteResult
 from app.providers.map.errors import MapServiceError
 
 MAX_MEMORY_ENTRIES = 4096
 TRAVEL_TTL_SECONDS = 30 * 24 * 3600  # 路况会变，30 天重算一次
+ROUTE_TTL_SECONDS = 30 * 24 * 3600  # 折线形状比路况稳定得多，同样 30 天
 GEOCODE_TTL_SECONDS = None  # 地址不变，坐标就不变，永久有效
 
 
@@ -55,6 +56,35 @@ class CachedMapProvider:
         minutes = self.inner.travel_minutes(a, b)
         self._save("travel", key, {"minutes": minutes}, TRAVEL_TTL_SECONDS)
         return minutes
+
+    def driving_route(self, a: GeoPoint, b: GeoPoint) -> RouteResult:
+        # 路线是**有方向**的（单行道、匝道），不能像 travel 那样排序后共用键，
+        # 否则会把"去程"的折线画到"回程"上。
+        key = self._key(
+            "route",
+            f"{a.lng:.6f},{a.lat:.6f}",
+            f"{b.lng:.6f},{b.lat:.6f}",
+        )
+        cached = self._lookup("route", key)
+        if cached is not None:
+            return RouteResult(
+                points=[(float(p[0]), float(p[1])) for p in cached["points"]],
+                distance_m=int(cached["distance_m"]),
+                duration_s=int(cached["duration_s"]),
+            )
+
+        route = self.inner.driving_route(a, b)
+        self._save(
+            "route",
+            key,
+            {
+                "points": [[round(lng, 6), round(lat, 6)] for lng, lat in route.points],
+                "distance_m": route.distance_m,
+                "duration_s": route.duration_s,
+            },
+            ROUTE_TTL_SECONDS,
+        )
+        return route
 
     # -------------------------------------------------------------- 内部实现
     def _key(self, kind: str, *parts: str) -> str:

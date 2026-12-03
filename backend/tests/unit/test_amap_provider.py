@@ -113,3 +113,62 @@ def test_http_500_is_retried_then_raises(monkeypatch) -> None:
     with pytest.raises(MapServiceError):
         provider.geocode("望京SOHO", "北京")
     assert calls["n"] == 2, "5xx 应当触发一次重试"
+
+
+def test_driving_route_joins_step_polylines(monkeypatch) -> None:
+    """折线来自每个 step 的 polyline，要按顺序拼接并去掉重复接点。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v3/direction/driving"
+        assert request.url.params["extensions"] == "base"
+        return httpx.Response(
+            200,
+            json={
+                "status": "1",
+                "route": {
+                    "paths": [
+                        {
+                            "distance": "5200",
+                            "duration": "900",
+                            "steps": [
+                                {"polyline": "116.48,39.99;116.47,39.98"},
+                                {"polyline": "116.47,39.98;116.45,39.97;116.44,39.96"},
+                            ],
+                        }
+                    ]
+                },
+            },
+        )
+
+    provider = make_provider(handler, monkeypatch=monkeypatch)
+    route = provider.driving_route(GeoPoint(116.48, 39.99), GeoPoint(116.44, 39.96))
+
+    assert route.points == [
+        (116.48, 39.99),
+        (116.47, 39.98),
+        (116.45, 39.97),
+        (116.44, 39.96),
+    ]
+    assert route.distance_m == 5200
+    assert route.duration_s == 900
+
+
+def test_driving_route_without_path_raises(monkeypatch) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "1", "route": {"paths": []}})
+
+    provider = make_provider(handler, monkeypatch=monkeypatch)
+    with pytest.raises(MapServiceError) as exc:
+        provider.driving_route(GeoPoint(116.48, 39.99), GeoPoint(116.31, 39.98))
+    assert "驾车路线" in str(exc.value)
+
+
+def test_driving_route_same_point_skips_request(monkeypatch) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("同一地点不应该发起请求")
+
+    provider = make_provider(handler, monkeypatch=monkeypatch)
+    point = GeoPoint(116.48, 39.99)
+    route = provider.driving_route(point, point)
+    assert route.distance_m == 0
+    assert route.points == [(116.48, 39.99)]

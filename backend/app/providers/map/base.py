@@ -19,9 +19,21 @@ class GeoPoint(NamedTuple):
     lat: float
 
 
+class RouteResult(NamedTuple):
+    """一段驾车路线：折线点 + 距离 + 耗时。
+
+    points 是 GCJ-02 的 (lng, lat) 序列，第一个点是起点、最后一个是终点，
+    可以直接喂给地图渲染，也可以拼接成"出发地→A→B→…"的一整天路线。
+    """
+
+    points: list[tuple[float, float]]
+    distance_m: int
+    duration_s: int
+
+
 @runtime_checkable
 class MapProvider(Protocol):
-    """地图服务抽象：地址转坐标 + 两点驾车时间。"""
+    """地图服务抽象：地址转坐标 + 两点驾车时间 + 两点驾车路线。"""
 
     name: str
 
@@ -34,5 +46,13 @@ class MapProvider(Protocol):
 
         约定：业务层拿到的是最终需要预留的时间，不再自己加缓冲，
         避免"provider 加一次、service 再加一次"的双加。
+        """
+        ...
+
+    def driving_route(self, a: GeoPoint, b: GeoPoint) -> RouteResult:
+        """两点之间的真实驾车折线（沿道路，不是直线）。
+
+        与 travel_minutes 的分工：排课只关心分钟数，用轻量的距离接口；
+        画图需要几何，才调路径规划。两者不要去互相替代。
         """
         ...

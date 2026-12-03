@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 from app.config import get_settings
 from app.providers.tts.base import Speech, TTSError, TTSProvider
 from app.providers.tts.mock import MockTTSProvider
@@ -29,23 +31,32 @@ def tts_mode() -> str:
     return "client" if tts_provider_name() == "browser" else "server"
 
 
+@lru_cache(maxsize=4)
+def _provider_for(
+    name: str, api_key: str, base_url: str, model: str, voice: str, timeout: float
+) -> TTSProvider:
+    """复用实例：省掉每次请求 0.6 秒的 SSL 上下文初始化。"""
+    if name == "mock":
+        return MockTTSProvider()
+    if name == "siliconflow":
+        return SiliconFlowTTS(
+            api_key=api_key, base_url=base_url, model=model, voice=voice, timeout=timeout
+        )
+    raise RuntimeError(f"未知的 TTS_PROVIDER={name}，只支持 auto / mock / siliconflow / browser")
+
+
 def get_tts_provider() -> TTSProvider:
     settings = get_settings()
     name = tts_provider_name()
 
-    if name == "mock":
-        return MockTTSProvider()
-
-    if name == "siliconflow":
-        return SiliconFlowTTS(
-            api_key=settings.siliconflow_api_key,
-            base_url=settings.tts_base_url,
-            model=settings.tts_model,
-            voice=settings.tts_voice,
-            timeout=settings.tts_timeout,
-        )
-
     if name == "browser":
         raise RuntimeError("TTS_PROVIDER=browser：由浏览器 speechSynthesis 朗读，服务端不合成")
 
-    raise RuntimeError(f"未知的 TTS_PROVIDER={name}，只支持 auto / mock / siliconflow / browser")
+    return _provider_for(
+        name,
+        settings.siliconflow_api_key,
+        settings.tts_base_url,
+        settings.tts_model,
+        settings.tts_voice,
+        settings.tts_timeout,
+    )

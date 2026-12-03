@@ -21,13 +21,14 @@ import time
 
 import httpx
 
-from app.providers.map.base import GeoPoint
+from app.providers.map.base import GeoPoint, RouteResult
 from app.providers.map.errors import MapServiceError
 
 logger = logging.getLogger(__name__)
 
 GEOCODE_URL = "https://restapi.amap.com/v3/geocode/geo"
 DISTANCE_URL = "https://restapi.amap.com/v3/distance"
+DRIVING_URL = "https://restapi.amap.com/v3/direction/driving"
 
 BUFFER_MINUTES = 10
 
@@ -105,6 +106,52 @@ class AmapProvider:
             raise MapServiceError(f"高德返回的 duration 不可解析：{results[0]!r}") from exc
 
         return math.ceil(seconds / 60) + self.buffer_minutes
+
+    def driving_route(self, a: GeoPoint, b: GeoPoint) -> RouteResult:
+        """真实驾车折线：把每一段的 polyline 按顺序接起来。
+
+        高德驾车规划返回的 shap 里，`paths[0].steps[*].polyline` 才是沿道路的折线，
+        路径本身的 `steps` 顺序就是行驶顺序，直接拼接即可（相邻段端点重复，去重一次）。
+        """
+        if a == b:
+            return RouteResult(points=[(a.lng, a.lat)], distance_m=0, duration_s=0)
+
+        data = self._get(
+            DRIVING_URL,
+            {
+                "origin": f"{a.lng:.6f},{a.lat:.6f}",
+                "destination": f"{b.lng:.6f},{b.lat:.6f}",
+                "extensions": "base",  # base 就够：只要折线，不要路况/收费信息
+                "strategy": "0",  # 0 = 速度优先（默认）
+            },
+        )
+        paths = (data.get("route") or {}).get("paths") or []
+        if not paths:
+            raise MapServiceError(f"算不出驾车路线：{a} → {b}", infocode="20003")
+
+        path = paths[0]
+        points: list[tuple[float, float]] = []
+        for step in path.get("steps") or []:
+            for pair in (step.get("polyline") or "").split(";"):
+                pair = pair.strip()
+                if not pair:
+                    continue
+                try:
+                    lng_str, lat_str = pair.split(",")
+                    point = (float(lng_str), float(lat_str))
+                except ValueError as exc:
+                    raise MapServiceError(f"高德返回的折线不可解析：{pair!r}") from exc
+                if not points or points[-1] != point:
+                    points.append(point)
+
+        if len(points) < 2:
+            raise MapServiceError(f"驾车路线折线为空：{a} → {b}")
+
+        return RouteResult(
+            points=points,
+            distance_m=int(path.get("distance") or 0),
+            duration_s=int(path.get("duration") or 0),
+        )
 
     def close(self) -> None:
         self._client.close()

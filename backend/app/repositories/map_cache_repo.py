@@ -18,7 +18,7 @@ from app.db.session import SessionLocal
 from app.models import MapCache
 
 # 必须与 MapCache 的 ck_map_cache_kind 约束保持一致，否则会撞 CheckViolation
-ALLOWED_KINDS = frozenset({"geocode", "travel", "matrix"})
+ALLOWED_KINDS = frozenset({"geocode", "travel", "matrix", "route"})
 
 
 def _ensure_kind(kind: str) -> None:
