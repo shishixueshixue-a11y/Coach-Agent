@@ -386,7 +386,7 @@ frontend/src/pages/
 
 | # | 项 | 具体动作 | 卡不卡进度 |
 |---|---|---|---|
-| 1 | **百炼 ASR 权限** | 阿里云实名 → 开通百炼 → 控制台「模型体验」选 `qwen-audio-turbo`，传一段 mp3 能出文字。Key 复用现有 `VISION_API_KEY` | **卡**：没这个语音只能是 Mock |
+| 1 | **语音 Key（ASR/TTS）** | 二选一：① 阿里云百炼（复用现有 `VISION_API_KEY`，控制台「模型体验」验证 `qwen-audio-turbo`）；② **硅基流动**（新申请一个 Key，同时管 ASR + TTS，见 12.9）。两者都需要先跑一次冒烟验证 | **卡**：没这个语音只能是 Mock |
 | 2 | **服务器 5 项配置** | 见 12.4，约 20 分钟 | **卡**：不配就上不了线 |
 | 3 | **两个密钥** | `JWT_SECRET`（`openssl rand -hex 32` 生成）、`PUBLIC_BASE_URL=http://服务器IP:8080` | 不卡，5 分钟 |
 | 4 | 部署 SSH 密钥 | `ssh-keygen -t ed25519`，公钥进服务器、私钥进 GitHub Secrets | 不卡（也可先手动 `git pull` 部署） |
@@ -498,3 +498,70 @@ STORAGE_PROVIDER=none
 2. GitHub 仓库地址（用于配 Actions 与 Secrets）。
 3. W4 的数据：第二个教练（姓名/手机号/密码）+ 2 台车（车牌、车型）+ 1 个场地地址。
 4. 语音答辩场景：**手机按住说话**，还是**电脑演示 + 手机看页面**？——决定要不要做 12.3 的 C 方案。
+
+### 12.9 语音改用硅基流动：一个 Key 打通 ASR + TTS
+
+**结论：可以，而且比百炼更省事。** 硅基流动把语音和文本放在同一个 OpenAI 风格的 `/v1` 下，同一个 Bearer Key 就能调 ASR、TTS，顺带还有视觉和文本模型。
+
+| 能力 | 推荐模型 | 端点 | 返回 |
+|---|---|---|---|
+| ASR | `FunAudioLLM/SenseVoiceSmall` | `POST /v1/audio/transcriptions`（multipart） | `{"text": "..."}` |
+| ASR 备选 | `TeleAI/TeleSpeechASR` | 同上 | 同上（电话音/方言可换） |
+| TTS | `FunAudioLLM/CosyVoice2-0.5B` | `POST /v1/audio/speech`（JSON） | 二进制音频，支持 mp3 / opus / wav / pcm |
+| TTS 备选 | `fishaudio/fish-speech-1.5` | 同上 | 音色更全（alex / anna / bella …） |
+| 视觉 | `Qwen/Qwen2-VL-72B-Instruct`、`GLM-4.1V-9B-Thinking` | `/v1/chat/completions` | 可替代 qwen-vl-max |
+| 文本 | `deepseek-ai/DeepSeek-V3` 等 | `/v1/chat/completions` | 可替代 DeepSeek 官方 |
+
+> 依据：[转写接口](https://docs.siliconflow.com/cn/api-reference/audio/create-audio-transcriptions)、[合成接口](https://docs.siliconflow.com/cn/api-reference/audio/create-speech)、[视觉模型](https://docs.siliconflow.com/cn/userguide/capabilities/vision)。
+
+`.env` 只需一个 Key：
+
+```ini
+SILICONFLOW_API_KEY=sk-...
+ASR_PROVIDER=siliconflow
+ASR_BASE_URL=https://api.siliconflow.cn/v1
+ASR_MODEL=FunAudioLLM/SenseVoiceSmall
+TTS_PROVIDER=siliconflow
+TTS_BASE_URL=https://api.siliconflow.cn/v1
+TTS_MODEL=FunAudioLLM/CosyVoice2-0.5B
+TTS_VOICE=FunAudioLLM/CosyVoice2-0.5B:anna
+```
+
+**先冒烟，再写代码**（下面两条命令能跑通，1 小时的接入就不会翻车）：
+
+```bash
+# 1) ASR：准备一段 10 秒 mp3
+curl -s https://api.siliconflow.cn/v1/audio/transcriptions \
+  -H "Authorization: Bearer $KEY" \
+  -F model=FunAudioLLM/SenseVoiceSmall \
+  -F file=@test.mp3
+# 期望：{"text":"帮我查一下明天有几节课"}
+
+# 2) TTS：存成 mp3 听一下
+curl -s https://api.siliconflow.cn/v1/audio/speech \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model":"FunAudioLLM/CosyVoice2-0.5B","input":"明天上午九点，望京SOHO，两节课。","voice":"FunAudioLLM/CosyVoice2-0.5B:anna","response_format":"mp3"}' \
+  -o tts.mp3
+```
+
+四个坑：
+
+1. **域名别混**：国内控制台签发的 Key 走 `api.siliconflow.cn`，文档站 `docs.siliconflow.com` 是国际站，两个站账号体系独立、Key 不互通。
+2. **音频格式**：转写接口对浏览器录的 `webm/opus` 不一定认，先 `ffmpeg -i in.webm -ar 16000 -ac 1 out.mp3`（服务器已装 ffmpeg）；手机上传的 m4a/mp3 一般直接可用。
+3. **SenseVoice 不带标点**：短指令（"明天几节课"）没影响；长句会连成一片，提示词里让下游模型自己断句。
+4. **音色必须带模型前缀**：写 `anna` 会 400，要写 `FunAudioLLM/CosyVoice2-0.5B:anna`。
+
+选型对比：
+
+| 维度 | 百炼 qwen-audio | 硅基流动 SenseVoiceSmall |
+|---|---|---|
+| Key 数量 | 复用视觉 Key（0 新增） | 新增 1 个，ASR + TTS 共用 |
+| 中文准确率 | 很高 | 高（日常指令足够） |
+| 标点/改写 | 有 | 无 |
+| 价格 | 中 | 低 |
+| 稳定性 | 大厂 SLA | 够用，偶发 503/429 需重试 |
+
+**建议组合**：ASR + TTS 用硅基流动（1 个 Key）；文本继续 DeepSeek 官方（tool calling 已调好，不折腾）；视觉先用现有百炼 `qwen-vl-max`（中文纸质表单更稳），若想只留 1 个 Key，再拿 `Qwen2-VL-72B` 做 A/B 换过去。
+
+代码改动只有 3 个文件（`providers/asr/siliconflow.py`、`providers/tts/siliconflow.py`、`config.py` 加字段），Provider 工厂按 `ASR_PROVIDER` / `TTS_PROVIDER` 切，Mock 保留 —— 断网答辩仍能跑。
+
