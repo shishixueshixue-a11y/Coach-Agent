@@ -50,6 +50,28 @@ pnpm dev
 # 打开 http://localhost:5173
 ```
 
+## 地图服务与缓存
+
+排课的通勤时间来自地图服务，默认用离线估算（`MAP_PROVIDER=mock`），不消耗任何配额。
+
+```powershell
+# 1) 切到高德真实接口：.env 里填 AMAP_KEY（必须是「Web 服务」类型的 Key）+ MAP_PROVIDER=amap
+# 2) 用真实坐标覆盖种子数据里的估算坐标
+cd backend
+.\.venv\Scripts\python.exe -m scripts.backfill_coords --dry-run   # 先看新旧坐标差多少
+.\.venv\Scripts\python.exe -m scripts.backfill_coords --clear-cache
+
+# 3) 预热通勤矩阵（6 学员 + 出发地 = 21 对，首次 21 次调用；第二次全命中缓存，<1 秒）
+.\.venv\Scripts\python.exe -m scripts.warm_matrix
+
+# 4) 日常维护
+.\.venv\Scripts\python.exe -m scripts.clear_map_cache --all
+```
+
+- **地图不可用时**：接口返回 `503 MAP_SERVICE_UNAVAILABLE` 并带 `infocode`（10003 配额、10009 Key 类型不对、20003 地址解析不出）。
+- 免费额度按日 5000 次计，本项目一次完整预热约 28 次调用，足够反复演示。
+- 地址要写全（"通州区**新华西街58号**万达广场"），只写到商圈名可能被解析到同名的另一个区。
+
 ## 文档
 
 - [开工清单（照着做）](docs/CHECKLIST.md)

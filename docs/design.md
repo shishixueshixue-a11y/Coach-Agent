@@ -358,13 +358,24 @@ minimize  Σ_{d,i,j} travel[i][j] · x[d,i,j]      # 主目标：总通勤最短
 
 | 服务 | 接口 | Mock 行为 | 真实实现 | 切换方式 |
 |---|---|---|---|---|
-| 地图 | `MapProvider.geocode / travel_minutes` | 内置北京地标 + 直线 ×1.4 ÷ 30km/h + 10 分钟缓冲 | 高德 v3 geocode / v5 driving（Day 3） | `.env` 的 `MAP_PROVIDER` |
+| 地图 | `MapProvider.geocode / travel_minutes` | 内置北京地标 + 直线 ×1.4 ÷ 30km/h + 10 分钟缓冲 | **高德 Web 服务 v3**：`/geocode/geo` + `/distance?type=1`，外面包两级缓存 | `.env` 的 `MAP_PROVIDER` |
 | 短信 | `SmsProvider.send` | 打印 + 写 `notifications` 表 | 阿里云 SMS（P1） | `SMS_PROVIDER` |
 | 文本模型 | OpenAI 兼容协议 | 固定回复 | DeepSeek | `LLM_*` |
 | 视觉 | `VisionProvider.extract` | 返回样例 JSON | qwen-vl-max（P1） | `VISION_*` |
 | 语音 | `AsrProvider / TtsProvider` | 输入文本原样返回 | 火山 / 讯飞（P1） | `ASR_PROVIDER` |
 
-**不做静默降级**：`MAP_PROVIDER=amap` 但没有 Key、或高德实现尚未接入时，工厂直接抛带操作指引的 `RuntimeError`，而不是悄悄用 Mock 估算值。理由：错误的通勤分钟数会产生"看起来排得很好"的垃圾方案，比直接报错危险得多。
+**地图缓存的生命周期**（Day 3 落地）：
+
+| 层级 | 位置 | 作用 | 失效 |
+|---|---|---|---|
+| 一级 | 进程内 dict（上限 4096 条） | 求解时 N×N 反复调用不至于每次都走数据库 | 进程重启 / 超出上限整体清空 |
+| 二级 | `map_cache` 表（JSONB） | 跨进程、跨重启共享；4 个 worker 也不会算 4 份账单 | geocode 永久；travel 30 天；改坐标或换 provider 时手工清 |
+
+缓存键 = `{provider}:v1:{kind}:{参数}`。**改估算公式或换供应商必须 bump `v1`**，否则会命中语义不同的旧数据——这类 bug 表现为"数值对不上，但代码看着没问题"。运维脚本：`python -m scripts.clear_map_cache --all|--kind travel|--older-than 30`。
+
+**本地实测数据**（6 学员 + 1 出发地）：首次预热 21 对弧 = 21 次 distance 调用、42.4 秒；二次预热 0.17 秒、21 条全部命中二级缓存。这个对比就是"为什么必须缓存"的直接证据。
+
+**不做静默降级**：`MAP_PROVIDER=amap` 但没有 Key、或高德实现尚未接入时，工厂直接抛带操作指引的 `RuntimeError`，而不是悄悄用 Mock 估算值。理由：错误的通勤分钟数会产生"看起来排得很好"的垃圾方案，比直接报错危险得多。地图不可用时 API 返回 **503 `MAP_SERVICE_UNAVAILABLE`**（带 `infocode`），不是 500。
 
 ---
 

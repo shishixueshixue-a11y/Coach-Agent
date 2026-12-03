@@ -28,18 +28,18 @@
 
 | 任务 | 状态 | 说明 |
 |---|---|---|
-| D3-1 Key 就位 | ✅ | `.env` 已填 `AMAP_KEY`，`MAP_PROVIDER=amap` |
-| D3-2 `AmapProvider` | ✅ 已写，待真实验证 | geocode + distance，5s 超时 / 2 次重试 |
-| D3-3 错误映射 | ✅ | `infocode` → 中文原因（Key 类型错、配额超限、地址解析失败…） |
-| D3-4 两级缓存 | ⚠️ 逻辑完成，**DB store 有 bug** | 内存缓存测试全绿；`map_cache` 表往返失败 |
-| D3-5 `warm_matrix` 预热脚本 | ✅ 已写，待跑 | 21 对节点（1 出发地 + 6 学员） |
-| D3-6 provider 单元测试 | ✅ 6 条 | MockTransport，不联网 |
-| D3-7 缓存单元测试 | ⚠️ 5 过 1 挂 | `test_store_roundtrip_against_postgres` **FAILED** |
-| D3-8 真实 Key 端到端验证 | ⬜ | 未跑 |
-| D3-9 坐标回填（现有 6 人是 Mock 坐标） | ⬜ | 必须做，否则真实地图白接 |
-| D3-10 文档与提交 | ⬜ | design §8 / api.md 错误码 / README 配额说明 |
+| D3-1 Key 就位 | ✅ | 实测 `status=1`，望京SOHO → `116.470293,39.996171` |
+| D3-2 `AmapProvider` | ✅ | geocode + distance，5s 超时 / 2 次重试，8 条契约测试 |
+| D3-3 错误映射 | ✅ | `infocode` → 中文原因；API 层兜底成 503 `MAP_SERVICE_UNAVAILABLE` |
+| D3-4 两级缓存 | ✅ | `kind` 约束经迁移 `0002` 修正；store 不再吞 IntegrityError |
+| D3-5 `warm_matrix` 预热 | ✅ | 21 对：首次 42.4s / 二次 0.17s、21 全命中 |
+| D3-6 provider 单元测试 | ✅ | MockTransport，8 条，不联网 |
+| D3-7 缓存单元测试 | ✅ | 6 条（含 DB 往返 + 非法 kind 回归） |
+| D3-8 真实 Key 端到端验证 | ✅ | `demo_crud` 分钟数来自高德（58 → 41），13 项全过 |
+| D3-9 坐标回填 | ✅ | 7 个点全回填；发现并修正通州地址解析错误（偏 14.5 km） |
+| D3-10 运维脚本 + 文档 | ✅ | `clear_map_cache`、notes.md、design §8、api.md、README |
 
-**当前测试：48 passed, 1 failed**（失败项就是 D3-7 那条 store 往返）。
+**当前测试：62 passed, 0 failed**（Day 2 的 47 条 + 地图/缓存 15 条）。
 
 ---
 
