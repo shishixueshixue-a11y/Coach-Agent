@@ -6,6 +6,7 @@
 - 任何模块都不允许直接 os.environ["XXX"]，一律 get_settings().xxx，便于测试替换。
 """
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,6 +15,27 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # backend/app/config.py -> backend/app -> backend -> 仓库根
 ROOT_DIR = Path(__file__).resolve().parents[2]
 ENV_FILE = ROOT_DIR / ".env"
+
+# LangSmith 的 tracer 直接读 os.environ，不认 pydantic 的 .env 文件。
+# 不把这两个前缀同步进环境，就会出现"key 填了、trace 一条没有"的情况。
+_TRACING_PREFIXES = ("LANGSMITH_", "LANGCHAIN_")
+
+
+def _export_tracing_env() -> None:
+    if not ENV_FILE.exists():
+        return
+    for raw in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        # setdefault：命令行/CI 里显式设的值优先，不会被 .env 覆盖
+        if key.startswith(_TRACING_PREFIXES) and value:
+            os.environ.setdefault(key, value)
+
+
+_export_tracing_env()
 
 
 class Settings(BaseSettings):
