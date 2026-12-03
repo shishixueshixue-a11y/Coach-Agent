@@ -146,5 +146,6 @@ cd backend
 ## 文档
 
 - [开工清单（照着做）](docs/CHECKLIST.md)
+- [P1 开发文档：要准备的账号 / Key / 服务器 + 6 项要求怎么落地](docs/P1-DEV-PLAN.md)
 - [目录骨架与每个文件的职责](docs/PROJECT_STRUCTURE.md)
 - [实施计划（技术选型 / Git / 部署 / 验收）](docs/superpowers/plans/2026-11-30-coach-agent-project-plan.md)
