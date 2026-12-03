@@ -36,6 +36,8 @@ class CoachProfileOut(BaseModel):
     phone: str | None
     depot_address: str
     depot_city: str
+    depot_lng: float
+    depot_lat: float
     daily_max_minutes: int
     work_start: str
     work_end: str
@@ -112,6 +114,8 @@ def coach_profile(
         phone=coach.phone,
         depot_address=coach.depot_address,
         depot_city=coach.depot_city,
+        depot_lng=coach.depot_lng,
+        depot_lat=coach.depot_lat,
         daily_max_minutes=coach.daily_max_minutes,
         work_start=coach.work_start.strftime("%H:%M"),
         work_end=coach.work_end.strftime("%H:%M"),

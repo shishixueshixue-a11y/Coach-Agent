@@ -58,6 +58,8 @@ class StudentOut(BaseModel):
     phone: str
     address: str
     city: str | None
+    lng: float | None
+    lat: float | None
     status: str
     purchased_minutes: int
     driving_minutes: int

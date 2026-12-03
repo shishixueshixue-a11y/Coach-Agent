@@ -8,6 +8,7 @@
 from app.models.audit_log import AuditLog
 from app.models.base import Base, TimestampMixin
 from app.models.coach import Coach
+from app.models.conversation import ChatMessage, Conversation
 from app.models.enums import (
     DURATIONS,
     LessonSource,
@@ -27,7 +28,9 @@ __all__ = [
     "DURATIONS",
     "AuditLog",
     "Base",
+    "ChatMessage",
     "Coach",
+    "Conversation",
     "Lesson",
     "LessonSource",
     "LessonStatus",

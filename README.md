@@ -101,7 +101,8 @@ cd backend
 
 - 结构：`supervisor` 路由 → 学员/课程/排课 三个专家 → `approval`（写操作 `interrupt()` 等你确认）→ 工具执行。
 - 确认是**图结构**保证的：只有 approval 能连到 tools，提示词骗不过去。
-- 接口：`POST /api/chat`、`POST /api/chat/resume`；`AGENT_CHECKPOINTER=postgres` 时确认状态可跨重启恢复。
+- **历史对话**：每轮都落 `conversations` / `chat_messages`，页面右上「历史」可回看与续聊；进程重启后靠最近 20 条消息重建上下文。
+- 接口：`POST /api/chat`、`POST /api/chat/resume`、`GET /api/conversations`、`GET /api/conversations/{id}`。
 
 ## 通知与确认闭环
 
