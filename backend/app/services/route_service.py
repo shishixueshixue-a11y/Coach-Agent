@@ -18,8 +18,9 @@ from typing import Any
 from app.providers.map import GeoPoint, get_map_provider
 from app.services.errors import ServiceUnavailable, ValidationError
 
-# 一个点约 18 字符，400 点 ≈ 7KB，静态图 URL 还能吃下；再多就有风险
-MAX_RENDER_POINTS = 400
+# 一个点约 18 字符。高德静态图没公开 URL 长度阈值，但太长会整条丢弃（图仍返回 200，
+# 线却不见了），所以留足余量：250 点 ≈ 4.5KB，实测 250~300 点渲染稳定。
+MAX_RENDER_POINTS = 250
 # 抽稀容差（度）：1e-5 ≈ 1.1 米，视觉上完全看不出差别
 BASE_TOLERANCE = 1e-5
 
