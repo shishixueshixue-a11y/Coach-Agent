@@ -195,3 +195,12 @@
 | 通知表状态 | confirmed 1 / sent 2 |
 | 课程总数 | 8（种子 5 + 排课确认 3） |
 | 重试路径 | 假 provider 失败 2 次后成功：calls=3、retry_count=2 |
+
+### 8.5 Windows 上 uv 的 .exe 启动器失效
+
+- **现象**：`.\.venv\Scripts\uvicorn.exe` 报 `error: uv trampoline failed to canonicalize script path`，
+  `uv run uvicorn` 同样报错；但 `python -m uvicorn` 正常。
+- **原因**：venv 里的 `.exe` 是 uv 生成的中转程序（trampoline），11-30 创建的那批与后来 uv 的行为不匹配，
+  指向的目标解析不出来。不是代码问题。
+- **修法**：`uv sync --reinstall-package uvicorn`（同理 pytest / alembic），重建该包的启动器即可。
+- **兜底**：任何命令行工具都可以用 `python -m <模块>` 绕过启动器；本项目文档里的 `uv run` 等价于它。
