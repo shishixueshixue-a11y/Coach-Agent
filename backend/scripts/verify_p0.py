@@ -10,13 +10,12 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 
 from app.db.session import SessionLocal
-from app.models import Coach, Lesson, Notification, Student
+from app.models import Coach, Student
 from app.models.enums import LessonType
 from app.providers.vision import get_vision_provider
 from app.scheduling.service import solve_and_persist
@@ -36,7 +35,13 @@ def check(name: str, ok: bool, detail: str) -> None:
 
 
 def cleanup(db) -> None:  # noqa: ANN001
-    db.execute(text("delete from notifications where lesson_id in (select id from lessons where address like :t)"), {"t": f"%{TAG}%"})
+    db.execute(
+        text(
+            "delete from notifications where lesson_id in "
+            "(select id from lessons where address like :t)"
+        ),
+        {"t": f"%{TAG}%"},
+    )
     db.execute(text("delete from lessons where address like :t"), {"t": f"%{TAG}%"})
     db.execute(text("delete from students where name like :t"), {"t": f"%{TAG}%"})
     db.commit()
@@ -68,8 +73,11 @@ def main() -> int:
             purchased_minutes=360,
             preferred_duration=60,
         )
-        check("建档", student.id is not None and student.lng is not None,
-              f"id={student.id}，坐标已自动 geocode ({student.lng:.4f},{student.lat:.4f})")
+        check(
+            "建档",
+            student.id is not None and student.lng is not None,
+            f"id={student.id}，坐标已自动 geocode ({student.lng:.4f},{student.lat:.4f})",
+        )
 
         found = students.search(coach.id, keyword=TAG)
         check("查询", len(found) == 1, f"按姓名命中 {len(found)} 人")
@@ -190,9 +198,7 @@ def main() -> int:
         )
 
         print("\n== P0-7 地图真实接入与缓存 ==")
-        cached = db.execute(
-            text("select count(*) from map_cache where kind = 'travel'")
-        ).scalar()
+        cached = db.execute(text("select count(*) from map_cache where kind = 'travel'")).scalar()
         geocodes = db.execute(
             text("select count(*) from map_cache where kind = 'geocode'")
         ).scalar()
@@ -200,10 +206,11 @@ def main() -> int:
 
         print("\n== P0-9 通知 Mock 与回执 ==")
         notification = create_and_send(db, work)
+        has_link = "/confirm/" in notification.content
         check(
             "Mock 通知",
             notification.status == "sent" and notification.sent_at is not None,
-            f"通知 #{notification.id} 状态 {notification.status}，含链接 {'/confirm/' in notification.content}",
+            f"通知 #{notification.id} 状态 {notification.status}，含链接 {has_link}",
         )
         token = notification.confirm_token
         check("token 可验证", verify_token(token) == notification.id, "签名 token 可解出通知 id")
