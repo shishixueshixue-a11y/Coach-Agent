@@ -23,6 +23,15 @@ const listRef = ref(null)
 const conversations = ref([])
 const drawerOpen = ref(false)
 
+// ---------------- 图片识别（地址截图 / 纸质资料） ----------------
+const imageInput = ref(null)
+const imageBusy = ref(false)
+const ocrVisible = ref(false)
+const ocrSaving = ref(false)
+const ocrTarget = ref(null)
+const chatStudents = ref([])
+const ocrForm = ref({ name: '', phone: '', address: '', lng: null, lat: null })
+
 // 语音：点麦克风开始/结束录音，识别完把文字填进输入框
 const recording = ref(false)
 const transcribing = ref(false)
@@ -325,6 +334,78 @@ async function toggleSpeak(message) {
   window.speechSynthesis.speak(utter)
 }
 
+function pickImage() {
+  imageInput.value?.click()
+}
+
+async function loadChatStudents() {
+  try {
+    const { data } = await api.get('/students', { params: { limit: 200 } })
+    chatStudents.value = data
+  } catch {
+    chatStudents.value = []
+  }
+}
+
+async function onImage(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  imageBusy.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const { data } = await api.post('/vision/extract-address', form)
+    ocrForm.value = { name: '', phone: '', address: data.address, lng: data.lng, lat: data.lat }
+    ocrTarget.value = null
+    if (chatStudents.value.length === 0) await loadChatStudents()
+    ocrVisible.value = true
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    imageBusy.value = false
+  }
+}
+
+async function saveOcr() {
+  const form = ocrForm.value
+  ocrSaving.value = true
+  try {
+    if (ocrTarget.value) {
+      await api.patch(`/students/${ocrTarget.value}`, { address: form.address })
+      const name = chatStudents.value.find((s) => s.id === ocrTarget.value)?.name || '学员'
+      messages.value.push({
+        role: 'assistant',
+        content: `已把 ${name} 的上课地址更新为：${form.address}`,
+        createdAt: new Date().toISOString()
+      })
+      ElMessage.success('地址已更新')
+    } else {
+      if (!form.name.trim() || !form.phone.trim()) {
+        ElMessage.warning('新建学员需要填写姓名和手机号')
+        return
+      }
+      await api.post('/students', {
+        name: form.name.trim(),
+        phone: form.phone.trim(),
+        address: form.address
+      })
+      messages.value.push({
+        role: 'assistant',
+        content: `已从图片识别地址并建档：${form.name} · ${form.address}`,
+        createdAt: new Date().toISOString()
+      })
+      ElMessage.success('已建档')
+    }
+    await loadChatStudents()
+    ocrVisible.value = false
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    ocrSaving.value = false
+  }
+}
+
 async function loadTtsMode() {
   try {
     const { data } = await api.get('/tts/status')
@@ -460,6 +541,17 @@ onBeforeUnmount(() => {
               <AppIcon name="mic" :size="18" />
             </button>
 
+            <button
+              class="mic-btn"
+              type="button"
+              :disabled="imageBusy || sending"
+              title="发图片识别地址"
+              @click="pickImage"
+            >
+              <AppIcon name="image" :size="18" />
+            </button>
+            <input ref="imageInput" type="file" accept="image/*" hidden @change="onImage" />
+
             <el-input
               v-model="input"
               class="pill-input"
@@ -497,10 +589,67 @@ onBeforeUnmount(() => {
         @deleted="afterDelete"
       />
     </el-drawer>
+
+    <el-dialog v-model="ocrVisible" title="图片识别结果" width="380px" align-center>
+      <div class="ocr-body">
+        <p class="meta">已从图片中识别出地址，可以直接建档，或更新到已有学员。</p>
+
+        <div class="ocr-field">
+          <label>地址</label>
+          <el-input v-model="ocrForm.address" type="textarea" :rows="2" />
+        </div>
+
+        <div class="ocr-field">
+          <label>更新到已有学员（可选）</label>
+          <el-select
+            v-model="ocrTarget"
+            clearable
+            filterable
+            placeholder="不选则新建一名学员"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="s in chatStudents"
+              :key="s.id"
+              :label="`${s.name} · ${s.address}`"
+              :value="s.id"
+            />
+          </el-select>
+        </div>
+
+        <template v-if="!ocrTarget">
+          <div class="ocr-field">
+            <label>姓名</label>
+            <el-input v-model="ocrForm.name" placeholder="学员姓名" />
+          </div>
+          <div class="ocr-field">
+            <label>手机号</label>
+            <el-input v-model="ocrForm.phone" maxlength="11" placeholder="11 位手机号" />
+          </div>
+        </template>
+      </div>
+
+      <template #footer>
+        <el-button @click="ocrVisible = false">取消</el-button>
+        <el-button type="primary" :loading="ocrSaving" @click="saveOcr">
+          {{ ocrTarget ? '更新地址' : '建档' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.ocr-body .ocr-field {
+  margin-bottom: 12px;
+}
+
+.ocr-body label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
 /* 侧边栏 + 主对话区：桌面双栏，窄屏单栏（侧栏收进抽屉） */
 .chat-layout {
   display: grid;

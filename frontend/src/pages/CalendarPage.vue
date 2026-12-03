@@ -269,7 +269,28 @@ function toISOString(dayISO, hhmm, dayShift = 0) {
 // ---------------- 改时间 ----------------
 const editVisible = ref(false)
 const editSaving = ref(false)
+const editLesson = ref(null)
 const editForm = ref({ id: null, name: '', day: '', start: '09:00', duration: 90 })
+
+// 最近一次写操作：删除/改时间都留一份可撤销的快照
+const lastAction = ref(null)
+
+async function undoLast() {
+  const action = lastAction.value
+  if (!action) return
+  try {
+    if (action.kind === 'delete') {
+      await api.post(`/lessons/${action.lesson.id}/restore`)
+    } else {
+      await api.patch(`/lessons/${action.lesson.id}`, action.prev)
+    }
+    lastAction.value = null
+    ElMessage.success('已撤销')
+    await reloadAll()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  }
+}
 
 const editEndPreview = computed(() => {
   const { hhmm, dayShift } = addMinutes(editForm.value.start, editForm.value.duration)
@@ -277,6 +298,7 @@ const editEndPreview = computed(() => {
 })
 
 function openEdit(lesson) {
+  editLesson.value = lesson
   editForm.value = {
     id: lesson.id,
     name: lesson.student_name || '个人事务',
@@ -298,6 +320,14 @@ async function saveEdit() {
       duration_minutes: duration
     })
     editVisible.value = false
+    const prev = editLesson.value
+      ? {
+          start_at: editLesson.value.start_at,
+          end_at: editLesson.value.end_at,
+          duration_minutes: editLesson.value.duration_minutes
+        }
+      : null
+    lastAction.value = prev ? { kind: 'update', lesson: editLesson.value, prev } : null
     ElMessage.success('时间已更新')
     await reloadAll()
   } catch (err) {
@@ -324,6 +354,7 @@ async function removeLesson(lesson) {
     await api.delete(`/lessons/${lesson.id}`, {
       params: { force: lesson.status === 'confirmed' }
     })
+    lastAction.value = { kind: 'delete', lesson }
     ElMessage.success('已删除')
     await reloadAll()
   } catch (err) {
@@ -464,6 +495,13 @@ onMounted(async () => {
           <button class="mini mini-primary" type="button" @click="openCreate">＋ 手动排课</button>
         </div>
       </header>
+
+      <div v-if="lastAction" class="undo-bar">
+        <span class="meta">
+          {{ lastAction.kind === 'delete' ? '刚删除了一节课' : '刚修改了上课时间' }}
+        </span>
+        <button class="mini" type="button" @click="undoLast">撤销</button>
+      </div>
 
       <div v-if="dayLessons.length === 0" class="empty">
         <span class="meta">{{ loadingDay ? '加载中…' : '这天还没有安排' }}</span>
@@ -810,6 +848,16 @@ onMounted(async () => {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  background: #fdf8e8;
+  border-bottom: 1px solid #f0e3bd;
 }
 
 .route-head {

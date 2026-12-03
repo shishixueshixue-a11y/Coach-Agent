@@ -37,6 +37,61 @@ async function logout() {
   router.replace('/login')
 }
 
+// ---------------- 编辑教练信息 ----------------
+const editVisible = ref(false)
+const saving = ref(false)
+const form = ref({
+  name: '',
+  depot_address: '',
+  depot_city: '北京',
+  daily_max_minutes: 480,
+  work_start: '08:00',
+  work_end: '20:00',
+  time_preference: ''
+})
+
+function openEdit() {
+  const p = profile.value
+  if (!p) return
+  form.value = {
+    name: p.name || '',
+    depot_address: p.depot_address || '',
+    depot_city: p.depot_city || '北京',
+    daily_max_minutes: p.daily_max_minutes || 480,
+    work_start: p.work_start || '08:00',
+    work_end: p.work_end || '20:00',
+    time_preference: p.time_preference || ''
+  }
+  editVisible.value = true
+}
+
+async function saveProfile() {
+  const f = form.value
+  if (!f.depot_address.trim()) {
+    ElMessage.warning('出发地必填，排课要用它做起点')
+    return
+  }
+  saving.value = true
+  try {
+    const { data } = await api.patch('/coach/profile', {
+      name: f.name.trim() || null,
+      depot_address: f.depot_address.trim(),
+      depot_city: f.depot_city.trim() || null,
+      daily_max_minutes: f.daily_max_minutes,
+      work_start: f.work_start,
+      work_end: f.work_end,
+      time_preference: f.time_preference.trim() || null
+    })
+    profile.value = data
+    editVisible.value = false
+    ElMessage.success('已保存')
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -66,7 +121,10 @@ onMounted(load)
     <section class="card enter enter-2">
       <div class="card-head">
         <span class="card-title">教练信息</span>
-        <span class="meta">排课参数</span>
+        <div class="head-actions">
+          <span class="meta">排课参数</span>
+          <button class="edit-btn" type="button" @click="openEdit">编辑</button>
+        </div>
       </div>
       <ul class="rows" v-loading="loading">
         <li class="row-item">
@@ -92,6 +150,57 @@ onMounted(load)
       </ul>
     </section>
 
+    <el-dialog v-model="editVisible" title="编辑教练信息" width="400px" align-center>
+      <div class="edit-body">
+        <div class="edit-field">
+          <label>称呼</label>
+          <el-input v-model="form.name" maxlength="20" placeholder="比如：王教练" />
+        </div>
+        <div class="edit-field">
+          <label>出发地（排课起点）</label>
+          <el-input v-model="form.depot_address" type="textarea" :rows="2" />
+        </div>
+        <div class="edit-field">
+          <label>城市</label>
+          <el-input v-model="form.depot_city" maxlength="20" />
+        </div>
+        <div class="edit-field">
+          <label>每日教学上限（分钟）</label>
+          <el-input-number v-model="form.daily_max_minutes" :min="60" :max="720" :step="30" />
+        </div>
+        <div class="edit-field two">
+          <div>
+            <label>上班时间</label>
+            <el-time-picker
+              v-model="form.work_start"
+              format="HH:mm"
+              value-format="HH:mm"
+              :clearable="false"
+              arrow-control
+            />
+          </div>
+          <div>
+            <label>下班时间</label>
+            <el-time-picker
+              v-model="form.work_end"
+              format="HH:mm"
+              value-format="HH:mm"
+              :clearable="false"
+              arrow-control
+            />
+          </div>
+        </div>
+        <div class="edit-field">
+          <label>上课时间偏好（可选，交给模型理解）</label>
+          <el-input v-model="form.time_preference" placeholder="比如：尽量不排周一早上" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveProfile">保存</el-button>
+      </template>
+    </el-dialog>
+
     <el-button class="logout enter enter-3" size="large" :icon="undefined" @click="logout">
       <AppIcon name="logout" :size="18" />
       <span>退出登录</span>
@@ -100,6 +209,47 @@ onMounted(load)
 </template>
 
 <style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.edit-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.edit-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.edit-body .edit-field {
+  margin-bottom: 12px;
+}
+
+.edit-body .two {
+  display: flex;
+  gap: 10px;
+}
+
+.edit-body .two > div {
+  flex: 1 1 0;
+}
+
+.edit-body label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
 .profile-head {
   display: flex;
   align-items: center;

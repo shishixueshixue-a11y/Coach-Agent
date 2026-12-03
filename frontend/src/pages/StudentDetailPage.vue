@@ -36,6 +36,47 @@ function onPrefSaved(data) {
   student.value = data
 }
 
+// ---------------- 编辑资料 ----------------
+const editVisible = ref(false)
+const saving = ref(false)
+const editForm = ref({ name: '', phone: '', address: '', note: '' })
+
+function openEdit() {
+  const s = student.value
+  if (!s) return
+  editForm.value = {
+    name: s.name,
+    phone: s.phone,
+    address: s.address,
+    note: s.note || ''
+  }
+  editVisible.value = true
+}
+
+async function saveEdit() {
+  const form = editForm.value
+  if (!form.name.trim() || !form.phone.trim() || !form.address.trim()) {
+    ElMessage.warning('姓名、手机号、地址都不能为空')
+    return
+  }
+  saving.value = true
+  try {
+    const { data } = await api.patch(`/students/${student.value.id}`, {
+      name: form.name.trim(),
+      phone: form.phone.trim(),
+      address: form.address.trim(),
+      note: form.note
+    })
+    student.value = data
+    editVisible.value = false
+    ElMessage.success('资料已更新')
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    saving.value = false
+  }
+}
+
 const progress = computed(() => {
   const s = student.value
   if (!s || !s.purchased_minutes) return null
@@ -105,7 +146,10 @@ onMounted(load)
     </section>
 
     <section v-if="student" class="card enter enter-2">
-      <div class="card-head"><span class="card-title">档案</span></div>
+      <div class="card-head">
+        <span class="card-title">档案</span>
+        <button class="pref-btn" type="button" @click="openEdit">编辑资料</button>
+      </div>
       <ul class="rows">
         <li class="row-item">
           <span class="muted">手机号</span>
@@ -211,11 +255,46 @@ onMounted(load)
 
     <p v-if="!student && loading" class="meta loading">加载中…</p>
 
+    <el-dialog v-model="editVisible" title="编辑学员资料" width="380px" align-center>
+      <div class="edit-body">
+        <div class="edit-field">
+          <label>姓名</label>
+          <el-input v-model="editForm.name" maxlength="20" />
+        </div>
+        <div class="edit-field">
+          <label>手机号</label>
+          <el-input v-model="editForm.phone" maxlength="11" />
+        </div>
+        <div class="edit-field">
+          <label>上课地址（改动会重新计算坐标）</label>
+          <el-input v-model="editForm.address" type="textarea" :rows="2" />
+        </div>
+        <div class="edit-field">
+          <label>备注</label>
+          <el-input v-model="editForm.note" type="textarea" :rows="2" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
     <StudentPreferenceDialog v-model="prefVisible" :student="student" @saved="onPrefSaved" />
   </div>
 </template>
 
 <style scoped>
+.edit-body .edit-field {
+  margin-bottom: 12px;
+}
+
+.edit-body label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
 .pref-btn {
   border: 1px solid var(--line);
   background: var(--surface);

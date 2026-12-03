@@ -220,6 +220,38 @@ async function mockConfirm(n) {
   }
 }
 
+const sendingAll = ref(false)
+
+async function sendAll() {
+  const pending = (confirmInfo.value?.notifications || []).filter((n) => n.status === 'pending')
+  if (!pending.length) {
+    ElMessage.info('没有待发送的通知')
+    return
+  }
+  sendingAll.value = true
+  try {
+    const { data } = await api.post('/notifications/send-batch', {
+      notification_ids: pending.map((n) => n.id)
+    })
+    data.sent.forEach((id) => {
+      const hit = confirmInfo.value.notifications.find((n) => n.id === id)
+      if (hit) hit.status = 'sent'
+    })
+    data.failed.forEach((f) => {
+      const hit = confirmInfo.value.notifications.find((n) => n.id === f.id)
+      if (hit) hit.status = 'failed'
+    })
+    ElMessage.success(
+      `已发送 ${data.sent.length} 条` + (data.failed.length ? `，失败 ${data.failed.length} 条` : '')
+    )
+    await Promise.all(confirmInfo.value.notifications.map((n) => refreshNotification(n)))
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    sendingAll.value = false
+  }
+}
+
 async function sendOrResend(n) {
   notiBusy.value = n.id
   try {
@@ -402,9 +434,19 @@ onMounted(loadStudents)
         <section v-if="confirmInfo" class="card enter enter-2">
           <div class="card-head">
             <span class="card-title">已生成</span>
-            <span class="meta">
-              {{ confirmInfo.lessons_created }} 节课 · {{ confirmInfo.notifications.length }} 条通知
-            </span>
+            <div class="head-actions">
+              <span class="meta">
+                {{ confirmInfo.lessons_created }} 节课 · {{ confirmInfo.notifications.length }} 条通知
+              </span>
+              <button
+                class="mini mini-primary"
+                type="button"
+                :disabled="sendingAll"
+                @click="sendAll"
+              >
+                全部发送
+              </button>
+            </div>
           </div>
 
           <div class="noti-list">
@@ -457,6 +499,12 @@ onMounted(loadStudents)
 </template>
 
 <style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .head-center {
   justify-content: center;
   text-align: center;

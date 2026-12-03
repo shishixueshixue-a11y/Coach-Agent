@@ -96,6 +96,18 @@ def complete_lesson(
     return lesson
 
 
+@router.post("/{lesson_id}/restore", response_model=LessonOut)
+def restore_lesson(
+    lesson_id: int,
+    db: Session = Depends(get_db),
+    coach_id: int = Depends(get_current_coach_id),
+) -> Lesson:
+    """撤销删除：把刚删掉（软删）的课程恢复成待确认。"""
+    lesson = LessonService(db).restore(coach_id, lesson_id)
+    db.commit()
+    return lesson
+
+
 @router.delete("/{lesson_id}", response_model=LessonOut)
 def delete_lesson(
     lesson_id: int,

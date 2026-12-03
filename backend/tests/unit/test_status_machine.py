@@ -72,7 +72,9 @@ def test_reschedule_confirmed_lesson_reverts_and_notifies(
     assert lesson.status == "pending", "改已确认课程的时间必须回退成待确认"
     notifications = db.query(Notification).filter_by(lesson_id=lesson.id).all()
     assert len(notifications) == 1
-    assert notifications[0].status == NotificationStatus.PENDING
+    # 改课通知现在真的"发"了（Mock 通道）：状态应为 sent 而不是停在 pending
+    assert notifications[0].status == NotificationStatus.SENT
+    assert notifications[0].sent_at is not None
     assert notifications[0].template == "reschedule"
 
 

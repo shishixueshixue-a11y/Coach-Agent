@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from datetime import time
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -18,6 +20,7 @@ from app.api.deps import get_current_coach_id, get_db
 from app.config import get_settings
 from app.models import Coach, Lesson, Student
 from app.models.enums import StudentStatus
+from app.providers.map import get_map_provider
 from app.providers.sms import get_sms_provider
 from app.providers.sms.base import SmsError
 from app.services.auth_service import (
@@ -49,6 +52,16 @@ class RegisterIn(BaseModel):
     name: str | None = Field(default=None, max_length=64)
     depot_address: str = Field(default="北京市朝阳区望京SOHO", max_length=255)
     depot_city: str = Field(default="北京", max_length=32)
+
+
+class CoachProfileIn(BaseModel):
+    name: str | None = Field(default=None, max_length=64)
+    depot_address: str | None = Field(default=None, max_length=255)
+    depot_city: str | None = Field(default=None, max_length=32)
+    daily_max_minutes: int | None = Field(default=None, ge=60, le=720)
+    time_preference: str | None = Field(default=None, max_length=255)
+    work_start: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    work_end: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
 
 
 class CoachProfileOut(BaseModel):
@@ -133,6 +146,54 @@ def login(payload: LoginIn, db: Session = Depends(get_db)) -> LoginOut:
             raise NotFoundError("系统里还没有教练，请先运行 python -m scripts.seed")
 
     return _login_payload(coach)
+
+
+@router.patch("/coach/profile", response_model=CoachProfileOut)
+def update_profile(
+    payload: CoachProfileIn,
+    db: Session = Depends(get_db),
+    coach_id: int = Depends(get_current_coach_id),
+) -> CoachProfileOut:
+    """编辑教练资料：姓名、出发地、每日最大时长、工作时间窗、时间偏好。"""
+    coach = db.get(Coach, coach_id)
+    if coach is None:
+        raise NotFoundError("教练不存在")
+
+    data = payload.model_dump(exclude_unset=True)
+
+    new_address = (data.get("depot_address") or "").strip()
+    if new_address and new_address != coach.depot_address:
+        try:
+            point = get_map_provider().geocode(
+                new_address, data.get("depot_city") or coach.depot_city
+            )
+        except Exception as exc:  # noqa: BLE001 - 地图错误转成可读提示
+            raise ValidationError(f"出发地址解析失败：{exc}") from exc
+        coach.depot_lng, coach.depot_lat = point.lng, point.lat
+        coach.depot_address = new_address
+
+    for field in ("name", "depot_city", "time_preference"):
+        if data.get(field) is not None:
+            setattr(coach, field, data[field])
+
+    if data.get("daily_max_minutes") is not None:
+        coach.daily_max_minutes = int(data["daily_max_minutes"])
+
+    for field in ("work_start", "work_end"):
+        raw = data.get(field)
+        if not raw:
+            continue
+        hour, minute = (int(part) for part in raw.split(":"))
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValidationError(f"时间格式不正确：{raw}", field=field)
+        setattr(coach, field, time(hour, minute))
+
+    if coach.work_end <= coach.work_start:
+        raise ValidationError("下班时间必须晚于上班时间", field="work_end")
+
+    db.commit()
+    db.refresh(coach)
+    return coach_profile(db=db, coach_id=coach_id)
 
 
 @router.get("/coach/profile", response_model=CoachProfileOut)

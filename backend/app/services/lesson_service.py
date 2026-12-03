@@ -24,6 +24,7 @@ from app.models.enums import (
     StudentStatus,
 )
 from app.providers.map import GeoPoint, MapProvider, get_map_provider
+from app.providers.sms.mock import MockSmsProvider
 from app.repositories.lesson_repo import LessonRepository
 from app.repositories.student_repo import StudentRepository
 from app.services.errors import ConflictError, NotFoundError, ValidationError
@@ -296,6 +297,18 @@ class LessonService:
         self.db.flush()
         return lesson
 
+    def restore(self, coach_id: int, lesson_id: int) -> Lesson:
+        """撤销删除：把 cancelled 的课程恢复成待确认。
+
+        只恢复状态，不主动重发通知——教练刚点了撤销，还没决定要不要惊动学员。
+        """
+        lesson = self.get(coach_id, lesson_id)
+        if lesson.status != LessonStatus.CANCELLED:
+            return lesson
+        lesson.status = LessonStatus.PENDING
+        self.db.flush()
+        return lesson
+
     # -------------------------------------------------------------- 内部实现
     def _validate_duration(
         self, start_at: datetime, end_at: datetime, duration_minutes: int
@@ -406,4 +419,9 @@ class LessonService:
         )
         self.db.add(notification)
         self.db.flush()
+        # 改课/取消这类"自由文本通知"走 Mock 通道：真实短信服务需要报备签名，
+        # 号码认证又只能发验证码，所以这里用 Mock 打印 + 落库，状态照样流转。
+        from app.services.notification_service import send_notification
+
+        send_notification(self.db, notification, provider=MockSmsProvider())
         return notification

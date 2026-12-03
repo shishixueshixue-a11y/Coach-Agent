@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_coach_id, get_db
@@ -68,6 +69,40 @@ def send_one(
     db.commit()
     db.refresh(notification)
     return _to_out(notification)
+
+
+class SendBatchIn(BaseModel):
+    notification_ids: list[int]
+
+
+@router.post("/send-batch")
+def send_batch(
+    payload: SendBatchIn,
+    db: Session = Depends(get_db),
+    coach_id: int = Depends(get_current_coach_id),
+) -> dict:
+    """批量发送"待发送"的通知：一条失败不影响其他，返回三桶结果。"""
+    sent: list[int] = []
+    skipped: list[int] = []
+    failed: list[dict] = []
+
+    for notification_id in payload.notification_ids:
+        try:
+            notification = _owned(db, notification_id, coach_id)
+        except NotFoundError:
+            failed.append({"id": notification_id, "reason": "通知不存在"})
+            continue
+        if notification.sent_at is not None:
+            skipped.append(notification_id)
+            continue
+        send_notification(db, notification)
+        if notification.status == "failed":
+            failed.append({"id": notification_id, "reason": "发送失败"})
+        else:
+            sent.append(notification_id)
+
+    db.commit()
+    return {"sent": sent, "skipped": skipped, "failed": failed}
 
 
 @router.post("/{notification_id}/resend", response_model=NotificationOut)
