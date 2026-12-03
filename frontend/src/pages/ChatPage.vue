@@ -27,10 +27,13 @@ const drawerOpen = ref(false)
 const recording = ref(false)
 const transcribing = ref(false)
 const micSupported = ref(false)
+const plusOpen = ref(false)
+const recSeconds = ref(0)
 let recorder = null
 let recordStream = null
 let recordChunks = []
 let recordTimer = null
+let recTicker = null
 
 // TTS：server = 走后端合成，client = 浏览器 speechSynthesis
 const ttsMode = ref('client')
@@ -201,6 +204,8 @@ async function toggleRecord() {
   recorder.onstop = async () => {
     recording.value = false
     clearTimeout(recordTimer)
+    clearInterval(recTicker)
+    recTicker = null
     recordStream?.getTracks().forEach((t) => t.stop())
     recordStream = null
     const type = recorder?.mimeType || 'audio/webm'
@@ -214,6 +219,11 @@ async function toggleRecord() {
   }
   recorder.start()
   recording.value = true
+  plusOpen.value = false
+  recSeconds.value = 0
+  recTicker = setInterval(() => {
+    recSeconds.value += 1
+  }, 1000)
   // 最长 60 秒，防止忘了停把内存录满
   recordTimer = setTimeout(() => {
     if (recording.value) {
@@ -223,7 +233,13 @@ async function toggleRecord() {
   }, 60000)
 }
 
+function startRecordFromMenu() {
+  plusOpen.value = false
+  toggleRecord()
+}
+
 function onPickAudio(event) {
+  plusOpen.value = false
   const file = event.target.files?.[0]
   event.target.value = ''
   if (file) transcribeBlob(file, file.name)
@@ -289,6 +305,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearTimeout(recordTimer)
+  clearInterval(recTicker)
   recordStream?.getTracks().forEach((t) => t.stop())
   window.speechSynthesis?.cancel()
 })
@@ -382,41 +399,72 @@ onBeforeUnmount(() => {
             {{ p }}
           </button>
         </div>
-        <div class="input-row">
-          <button
-            v-if="micSupported"
-            class="tool-btn"
-            :class="{ rec: recording }"
-            type="button"
-            :disabled="transcribing || sending"
-            :title="recording ? '停止录音' : '按下说话'"
-            @click="toggleRecord"
-          >
-            <AppIcon :name="recording ? 'stop' : 'mic'" :size="18" />
-          </button>
-          <label class="tool-btn" :class="{ busy: transcribing }" title="上传录音文件">
-            <AppIcon name="clip" :size="18" />
-            <input type="file" accept="audio/*" hidden @change="onPickAudio" />
-          </label>
-          <el-input
-            v-model="input"
-            type="textarea"
-            :autosize="{ minRows: 1, maxRows: 4 }"
-            resize="none"
-            placeholder="说一句话，或描述要排的课…"
-            @keydown.enter.exact.prevent="send()"
-          />
-          <button class="send-btn" type="button" :disabled="sending || !input.trim()" @click="send()">
-            <AppIcon name="chat" :size="20" />
-          </button>
+
+        <div class="pill" :class="{ 'is-rec': recording, 'is-busy': transcribing }">
+          <template v-if="recording">
+            <span class="rec-dot" />
+            <span class="rec-text">正在录音 {{ recSeconds }}s</span>
+            <span class="rec-tip">说完点右侧结束</span>
+            <button class="stop-btn" type="button" title="结束录音" @click="toggleRecord">
+              <AppIcon name="stop" :size="15" />
+            </button>
+          </template>
+
+          <template v-else>
+            <el-popover
+              v-model:visible="plusOpen"
+              placement="top-start"
+              trigger="click"
+              :width="180"
+              popper-class="plus-pop"
+            >
+              <template #reference>
+                <button
+                  class="plus-btn"
+                  type="button"
+                  :disabled="transcribing || sending"
+                  title="录音 / 上传录音"
+                >
+                  <AppIcon name="plus" :size="18" />
+                </button>
+              </template>
+              <div class="plus-menu">
+                <button v-if="micSupported" type="button" @click="startRecordFromMenu">
+                  录音
+                </button>
+                <label>
+                  上传录音
+                  <input type="file" accept="audio/*" hidden @change="onPickAudio" />
+                </label>
+              </div>
+            </el-popover>
+
+            <el-input
+              v-model="input"
+              class="pill-input"
+              type="textarea"
+              :autosize="{ minRows: 1, maxRows: 3 }"
+              resize="none"
+              placeholder="说一句话，或描述要排的课…"
+              @keydown.enter.exact.prevent="send()"
+            />
+
+            <button
+              class="send-btn"
+              type="button"
+              :disabled="sending || !input.trim()"
+              @click="send()"
+            >
+              <AppIcon name="arrow" :size="18" />
+            </button>
+          </template>
         </div>
+
         <p class="hint meta">
           {{
-            recording
-              ? '正在录音…再点一次结束（最长 60 秒）'
-              : transcribing
-                ? '正在识别语音…'
-                : 'Enter 发送 · 写操作会先弹出确认 · 点回复右下角可朗读'
+            transcribing
+              ? '正在识别语音…'
+              : 'Enter 发送 · 写操作会先弹出确认 · 回复右下角可朗读'
           }}
         </p>
       </footer>
@@ -657,17 +705,29 @@ onBeforeUnmount(() => {
 .quick {
   display: flex;
   gap: 8px;
-  flex-wrap: wrap;
   margin-bottom: 10px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  /* 右侧渐隐：暗示还能横向滑，但不出现滚动条 */
+  -webkit-mask-image: linear-gradient(to right, #000 86%, transparent);
+  mask-image: linear-gradient(to right, #000 86%, transparent);
+}
+
+.quick::-webkit-scrollbar {
+  display: none;
 }
 
 .quick-chip {
+  flex: 0 0 auto;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--muted);
   border-radius: 999px;
-  padding: 5px 10px;
+  padding: 6px 12px;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 0.15s, background-color 0.15s, border-color 0.15s;
 }
@@ -678,76 +738,97 @@ onBeforeUnmount(() => {
   border-color: var(--line-strong);
 }
 
-.input-row {
+/* 单行胶囊：＋ / 输入 / 发送 收进同一层，聚焦时轻微上浮 */
+.pill {
   display: flex;
-  gap: 10px;
   align-items: flex-end;
+  gap: 4px;
+  min-height: 52px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: var(--surface);
+  transition: border-color 0.18s, box-shadow 0.18s, background-color 0.18s,
+    transform 0.18s var(--ease);
 }
 
-/* 录音 / 上传：和发送按钮同高，满足 44px 点击区 */
-.tool-btn {
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+.pill:focus-within {
+  border-color: var(--line-strong);
+  box-shadow: 0 8px 22px rgba(20, 20, 20, 0.07);
+  transform: translateY(-1px);
+}
+
+.pill.is-rec {
+  border-color: #e4c7c3;
+  background: #fdf7f6;
+}
+
+.pill.is-busy {
+  opacity: 0.7;
+}
+
+.plus-btn {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
   color: var(--ink-2);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, transform 0.12s var(--ease);
+  transition: background-color 0.15s, color 0.15s, transform 0.18s var(--ease);
 }
 
-.tool-btn:hover {
+.plus-btn:hover {
+  background: var(--surface-2);
   color: var(--ink);
-  border-color: var(--line-strong);
 }
 
-.tool-btn:active {
-  transform: scale(0.96);
+.plus-btn:active {
+  transform: rotate(90deg);
 }
 
-.tool-btn:disabled {
+.plus-btn:disabled {
   opacity: 0.35;
   cursor: default;
 }
 
-.tool-btn.rec {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
-  animation: rec-pulse 1.4s ease-in-out infinite;
+.pill-input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.tool-btn.busy {
-  opacity: 0.45;
-  pointer-events: none;
+.pill-input :deep(.el-textarea__inner) {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 7px 2px;
+  min-height: auto;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
 }
 
-@keyframes rec-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0.14);
-  }
-  50% {
-    box-shadow: 0 0 0 7px rgba(0, 0, 0, 0);
-  }
+.pill-input :deep(.el-textarea__inner::placeholder) {
+  color: var(--muted);
 }
 
+/* 助手回复右下角的朗读按钮 */
 .play-btn {
   display: block;
   margin: 6px 0 0 auto;
   width: 24px;
   height: 24px;
   padding: 0;
-  border-radius: 7px;
   border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  place-items: center;
   cursor: pointer;
-  transition: color 0.15s, background 0.15s;
+  transition: color 0.15s, background-color 0.15s;
 }
 
 .play-btn:hover {
@@ -761,11 +842,11 @@ onBeforeUnmount(() => {
 }
 
 .send-btn {
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
   border: 1px solid var(--ink);
+  border-radius: 50%;
   background: var(--ink);
   color: #fff;
   display: grid;
@@ -774,13 +855,99 @@ onBeforeUnmount(() => {
   transition: transform 0.12s var(--ease), opacity 0.15s;
 }
 
-.send-btn:active {
-  transform: scale(0.96);
+.send-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.send-btn:active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .send-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.25;
   cursor: default;
+}
+
+/* 录音态：整个胶囊变成一条状态条 */
+.rec-dot {
+  width: 8px;
+  height: 8px;
+  margin: 14px 2px 14px 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: rec-blink 1s ease-in-out infinite;
+}
+
+.rec-text {
+  padding: 7px 0;
+  font-size: 13px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-tip {
+  flex: 1 1 auto;
+  padding: 7px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stop-btn {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.12s var(--ease);
+}
+
+.stop-btn:active {
+  transform: scale(0.94);
+}
+
+@keyframes rec-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+/* ＋ 菜单：el-popover 传送到 body，作用域样式要用 :global 才生效 */
+:global(.plus-pop.el-popover) {
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(20, 20, 20, 0.1);
+}
+
+:global(.plus-pop .plus-menu) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:global(.plus-pop .plus-menu button),
+:global(.plus-pop .plus-menu label) {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:global(.plus-pop .plus-menu button:hover),
+:global(.plus-pop .plus-menu label:hover) {
+  background: var(--surface-2);
 }
 
 .hint {
