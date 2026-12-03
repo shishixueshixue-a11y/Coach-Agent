@@ -411,7 +411,7 @@ onBeforeUnmount(() => {
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 3 }"
               resize="none"
-              placeholder="说一句话，或描述要排的课…"
+              :placeholder="transcribing ? '正在识别语音…' : '说一句话，或描述要排的课…'"
               @keydown.enter.exact.prevent="send()"
             />
 
@@ -425,10 +425,6 @@ onBeforeUnmount(() => {
             </button>
           </template>
         </div>
-
-        <p class="hint meta">
-          {{ transcribing ? '正在识别语音…' : '点麦克风说话 · Enter 发送 · 写操作先确认' }}
-        </p>
       </footer>
     </section>
 
@@ -876,11 +872,6 @@ onBeforeUnmount(() => {
   50% {
     opacity: 0.2;
   }
-}
-
-.hint {
-  margin-top: 8px;
-  text-align: center;
 }
 
 .hint {
