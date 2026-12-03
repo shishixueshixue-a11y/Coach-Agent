@@ -18,6 +18,8 @@ os.environ["MAP_PROVIDER"] = "mock"
 # 音频同理：测试绝不联网、绝不花钱。真实 Provider 的参数拼装用假 client 单独测。
 os.environ["ASR_PROVIDER"] = "mock"
 os.environ["TTS_PROVIDER"] = "mock"
+# 短信更要钉死：CI 里如果跟着 .env 走 pnvs，跑一次测试就会给真实号码发一堆验证码
+os.environ["SMS_PROVIDER"] = "mock"
 
 import pytest  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402

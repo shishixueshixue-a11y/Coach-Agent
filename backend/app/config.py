@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     sms_access_key_secret: str = ""
     sms_sign_name: str = ""
     sms_template_code: str = ""
+    # 模板变量：阿里云预设验证码模板要求必须传 {"code":"##code##"}，
+    # 其中 ##code## 会被平台替换成实际验证码；自定义模板时按模板内容改这里。
+    sms_template_param: str = '{"code":"##code##","min":"5"}'
     # 验证码有效期（分钟）与长度；仅在 pnvs 通道生效
     sms_verify_valid_minutes: int = 5
     sms_verify_code_length: int = 6

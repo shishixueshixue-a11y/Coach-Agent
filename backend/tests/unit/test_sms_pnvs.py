@@ -74,7 +74,12 @@ def test_send_verify_code_passes_preset_sign_and_template():
     assert request.phone_number == "13800138000"
     assert request.sign_name == "阿里云短信认证"
     assert request.template_code == "100001"
-    assert request.valid_time == 5
+    # 预设验证码模板必须带这个变量，否则阿里云报 MissingTemplateParam
+    assert request.template_param == '{"code":"##code##","min":"5"}'
+    # 占位符模式要求传 CodeType（1=纯数字），否则 INVALID_PARAMETERS
+    assert request.code_type == 1
+    # ValidTime 的单位是秒：5 分钟 = 300 秒
+    assert request.valid_time == 300
     assert request.code_length == 6
     assert result.message_id == "req-1"
     assert result.out_id == "out-1"
@@ -143,6 +148,41 @@ def test_missing_sign_config_fails_fast():
             client=FakeClient(),
         )
     assert "SMS_SIGN_NAME" in exc.value.message
+
+
+def test_sdk_4xx_exception_is_not_retryable():
+    """SDK 对 4xx 直接抛异常，不能当成网络抖动去重试（曾把 MissingTemplateParam 标成可重试）。"""
+
+    class TeaError(Exception):
+        def __init__(self):
+            super().__init__("MissingTemplateParam")
+            self.code = "MissingTemplateParam"
+            self.status_code = 400
+            self.message = "TemplateParam is mandatory for this action."
+
+    provider = make_provider(FakeClient(error=TeaError()))
+
+    with pytest.raises(SmsError) as exc:
+        provider.send_verify_code("13800138000")
+
+    assert exc.value.retryable is False
+    assert "MissingTemplateParam" in exc.value.message
+
+
+def test_sdk_5xx_exception_is_retryable():
+    class TeaError(Exception):
+        def __init__(self):
+            super().__init__("InternalError")
+            self.code = "InternalError"
+            self.status_code = 503
+            self.message = "service busy"
+
+    provider = make_provider(FakeClient(error=TeaError()))
+
+    with pytest.raises(SmsError) as exc:
+        provider.send_verify_code("13800138000")
+
+    assert exc.value.retryable is True
 
 
 def test_mock_provider_supports_both_channels():

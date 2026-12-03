@@ -42,6 +42,7 @@ def get_sms_provider() -> SmsProvider:
             access_key_secret=settings.sms_access_key_secret,
             sign_name=settings.sms_sign_name,
             template_code=settings.sms_template_code,
+            template_param=settings.sms_template_param,
             valid_minutes=settings.sms_verify_valid_minutes,
             code_length=settings.sms_verify_code_length,
             return_verify_code=settings.sms_verify_return_code,

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 
 from alibabacloud_dypnsapi20170525 import models as dypns_models
 from alibabacloud_dypnsapi20170525.client import Client as DypnsClient
@@ -28,9 +29,11 @@ logger = logging.getLogger(__name__)
 
 ENDPOINT = "dypnsapi.aliyuncs.com"
 
-# 这些错误码代表"过一会儿再试可能成功"，其余（号码非法、模板不对）重试没意义
+# 这些错误码代表"过一会儿再试可能成功"，其余（号码非法、模板不匹配）重试没意义
 _RETRYABLE_CODES = {
     "isv.BUSINESS_LIMIT_CONTROL",
+    "isv.FREQUENCY_FAIL",
+    "biz.FREQUENCY",
     "isv.FLOW_CONTROL",
     "isv.SYSTEM_BUSY",
     "ServiceUnavailable",
@@ -49,6 +52,7 @@ class PnvsSmsProvider:
         sign_name: str,
         template_code: str,
         *,
+        template_param: str = '{"code":"##code##","min":"5"}',
         valid_minutes: int = 5,
         code_length: int = 6,
         return_verify_code: bool = False,
@@ -64,6 +68,8 @@ class PnvsSmsProvider:
             )
         self.sign_name = sign_name
         self.template_code = template_code
+        # 阿里云预设验证码模板要求必须带这个变量，否则报 MissingTemplateParam
+        self.template_param = template_param
         self.valid_minutes = valid_minutes
         self.code_length = code_length
         # 调试开关：为 True 时阿里云会把验证码回传（仅建议在测试环境开）
@@ -80,6 +86,21 @@ class PnvsSmsProvider:
         config.endpoint = ENDPOINT
         return DypnsClient(config)
 
+    @staticmethod
+    def _as_sms_error(exc: Exception, prefix: str) -> SmsError:
+        """把 SDK 异常翻译成 SmsError，并按 HTTP 状态判断要不要重试。
+
+        SDK 对 4xx 直接抛异常（不会走 body.code 分支），所以必须在这里看
+        status_code：4xx 是"参数/权限/号码"问题，重试一万次也一样；
+        只有 429/5xx 才值得退避重试。
+        """
+        status = getattr(exc, "status_code", None) or getattr(exc, "statusCode", None)
+        code = getattr(exc, "code", "") or ""
+        message = getattr(exc, "message", None) or str(exc)
+        retryable = bool(status and (status == 429 or int(status) >= 500))
+        suffix = f"（{code}）" if code else ""
+        return SmsError(f"{prefix}{suffix}：{message}", retryable=retryable)
+
     # ------------------------------------------------------------------ 通知
     def send(self, phone: str, content: str) -> SendResult:  # noqa: ARG002
         raise SmsError(
@@ -90,19 +111,28 @@ class PnvsSmsProvider:
 
     # ------------------------------------------------------------ 验证码
     def send_verify_code(self, phone: str) -> VerifySendResult:
+        # 自己生成 OutId：阿里云没配 OutId 时回包里可能为空，核验时就没有凭据可对。
+        # 用我们自己的流水号，发送和核验都带同一个值，链路才闭合。
+        out_id = uuid.uuid4().hex[:16]
+
         request = dypns_models.SendSmsVerifyCodeRequest(
             phone_number=phone,
             sign_name=self.sign_name,
             template_code=self.template_code,
-            valid_time=self.valid_minutes,
+            template_param=self.template_param,
+            # 单位是**秒**（默认 300），别把分钟直接传进来
+            valid_time=self.valid_minutes * 60,
             code_length=self.code_length,
+            # TemplateParam 里用了 ##code## 占位符时，CodeType 必填：1 = 纯数字
+            code_type=1,
             interval=60,
+            out_id=out_id,
             return_verify_code=self.return_verify_code,
         )
         try:
             response = self._client.send_sms_verify_code_with_options(request, self._runtime)
         except Exception as exc:  # noqa: BLE001 - SDK 会抛 TeaException / 网络异常
-            raise SmsError(f"验证码短信发送失败：{exc}") from exc
+            raise self._as_sms_error(exc, "验证码短信发送失败") from exc
 
         body = response.body
         if body is None or body.code != "OK":
@@ -115,8 +145,8 @@ class PnvsSmsProvider:
 
         model = body.model
         return VerifySendResult(
-            message_id=body.request_id or "",
-            out_id=getattr(model, "out_id", None),
+            message_id=body.request_id or getattr(model, "request_id", "") or "",
+            out_id=getattr(model, "out_id", None) or out_id,
             debug_code=getattr(model, "verify_code", None) if self.return_verify_code else None,
         )
 
@@ -130,7 +160,7 @@ class PnvsSmsProvider:
             response = self._client.check_sms_verify_code_with_options(request, self._runtime)
         except Exception as exc:  # noqa: BLE001
             logger.warning("验证码核验异常：%s", exc)
-            raise SmsError(f"验证码核验失败：{exc}") from exc
+            raise self._as_sms_error(exc, "验证码核验失败") from exc
 
         body = response.body
         if body is None or body.code != "OK":
