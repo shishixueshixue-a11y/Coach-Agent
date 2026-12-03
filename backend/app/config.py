@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     amap_key: str = ""
     map_provider: str = "amap"  # amap | mock
 
+    # Agent 检查点：memory（默认，重启丢确认状态）| postgres（断点恢复）
+    agent_checkpointer: str = "memory"
+
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com"
     llm_model: str = "deepseek-chat"

@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import health, lessons, schedules, students
+from app.api.routes import chat, health, lessons, schedules, students
 from app.config import get_settings
 from app.providers.map.errors import MapServiceError
 from app.services.errors import AppError
@@ -59,6 +59,7 @@ app.include_router(health.router, prefix="/api")
 app.include_router(students.router, prefix="/api")
 app.include_router(lessons.router, prefix="/api")
 app.include_router(schedules.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")
 
 
 @app.get("/", tags=["meta"])
