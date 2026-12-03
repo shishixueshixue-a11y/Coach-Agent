@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errorText } from '../api/client'
 import { fmtTime } from '../utils/time'
@@ -22,6 +22,19 @@ const listRef = ref(null)
 
 const conversations = ref([])
 const drawerOpen = ref(false)
+
+// 语音：录音（需安全上下文）与上传录音（任何环境都能用）两个入口
+const recording = ref(false)
+const transcribing = ref(false)
+const micSupported = ref(false)
+let recorder = null
+let recordStream = null
+let recordChunks = []
+let recordTimer = null
+
+// TTS：server = 走后端合成，client = 浏览器 speechSynthesis
+const ttsMode = ref('client')
+const speaking = ref(false)
 
 const quickPrompts = ['我明天有几节课？', '帮我查一下学员', '给王芳建一节课，下周三上午 9 点到 10 点']
 
@@ -147,11 +160,137 @@ function newSession() {
   messages.value = [{ role: 'assistant', content: '新对话已开始，请说你的需求。' }]
 }
 
+async function transcribeBlob(blob, filename) {
+  transcribing.value = true
+  try {
+    const form = new FormData()
+    form.append('file', blob, filename)
+    const { data } = await api.post('/asr/transcribe', form)
+    input.value = data.text
+    ElMessage.success('已转成文字，确认或修改后发送')
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    transcribing.value = false
+  }
+}
+
+async function toggleRecord() {
+  if (transcribing.value) return
+  if (recording.value) {
+    recorder?.stop()
+    return
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    ElMessage.warning('当前页面不是安全上下文（http 访问），浏览器禁用了麦克风，请用「上传录音」')
+    return
+  }
+  try {
+    recordStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  } catch (err) {
+    ElMessage.warning(`无法打开麦克风：${err?.name || '未知错误'}，请改用「上传录音」`)
+    return
+  }
+
+  recordChunks = []
+  // 浏览器默认 webm/opus，后端会转成 mp3 再送去识别
+  recorder = new MediaRecorder(recordStream)
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size) recordChunks.push(e.data)
+  }
+  recorder.onstop = async () => {
+    recording.value = false
+    clearTimeout(recordTimer)
+    recordStream?.getTracks().forEach((t) => t.stop())
+    recordStream = null
+    const type = recorder?.mimeType || 'audio/webm'
+    const ext = type.includes('mp4') ? 'm4a' : 'webm'
+    const blob = new Blob(recordChunks, { type })
+    if (blob.size < 1200) {
+      ElMessage.warning('录得太短了，说完整一句再停')
+      return
+    }
+    await transcribeBlob(blob, `record.${ext}`)
+  }
+  recorder.start()
+  recording.value = true
+  // 最长 60 秒，防止忘了停把内存录满
+  recordTimer = setTimeout(() => {
+    if (recording.value) {
+      ElMessage.info('已录满 60 秒，自动结束')
+      recorder?.stop()
+    }
+  }, 60000)
+}
+
+function onPickAudio(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (file) transcribeBlob(file, file.name)
+}
+
+async function speak(text) {
+  const content = String(text || '').trim()
+  if (!content || speaking.value) return
+  speaking.value = true
+  try {
+    if (ttsMode.value === 'server') {
+      const { data } = await api.post(
+        '/tts/speak',
+        { text: content.slice(0, 500) },
+        { responseType: 'blob' }
+      )
+      const url = URL.createObjectURL(data)
+      const audio = new Audio(url)
+      audio.onended = () => {
+        URL.revokeObjectURL(url)
+        speaking.value = false
+      }
+      await audio.play()
+      return
+    }
+    if (!window.speechSynthesis) {
+      ElMessage.warning('当前浏览器不支持朗读')
+      return
+    }
+    window.speechSynthesis.cancel()
+    const utter = new SpeechSynthesisUtterance(content)
+    utter.lang = 'zh-CN'
+    utter.onend = () => {
+      speaking.value = false
+    }
+    utter.onerror = () => {
+      speaking.value = false
+    }
+    window.speechSynthesis.speak(utter)
+  } catch (err) {
+    ElMessage.error(errorText(err))
+    speaking.value = false
+  }
+}
+
+async function loadTtsMode() {
+  try {
+    const { data } = await api.get('/tts/status')
+    ttsMode.value = data.mode
+  } catch {
+    // 拿不到就用浏览器朗读，功能不中断
+    ttsMode.value = 'client'
+  }
+}
+
 onMounted(async () => {
-  await loadConversations()
+  micSupported.value = Boolean(navigator.mediaDevices?.getUserMedia)
+  await Promise.all([loadConversations(), loadTtsMode()])
   if (conversations.value.length > 0) {
     await openConversation(conversations.value[0].id)
   }
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(recordTimer)
+  recordStream?.getTracks().forEach((t) => t.stop())
+  window.speechSynthesis?.cancel()
 })
 </script>
 
@@ -191,6 +330,17 @@ onMounted(async () => {
           <div class="bubble-wrap">
             <div class="bubble" :class="{ 'is-error': m.error }">
               <div class="content">{{ m.content }}</div>
+
+              <button
+                v-if="m.role === 'assistant' && m.content && !m.confirm"
+                class="play-btn"
+                type="button"
+                title="朗读这条回复"
+                :disabled="speaking"
+                @click="speak(m.content)"
+              >
+                <AppIcon name="volume" :size="14" />
+              </button>
 
               <div v-if="m.tools && m.tools.length" class="tools">
                 <span v-for="t in m.tools" :key="t" class="tool-chip">{{ t }}</span>
@@ -233,6 +383,21 @@ onMounted(async () => {
           </button>
         </div>
         <div class="input-row">
+          <button
+            v-if="micSupported"
+            class="tool-btn"
+            :class="{ rec: recording }"
+            type="button"
+            :disabled="transcribing || sending"
+            :title="recording ? '停止录音' : '按下说话'"
+            @click="toggleRecord"
+          >
+            <AppIcon :name="recording ? 'stop' : 'mic'" :size="18" />
+          </button>
+          <label class="tool-btn" :class="{ busy: transcribing }" title="上传录音文件">
+            <AppIcon name="clip" :size="18" />
+            <input type="file" accept="audio/*" hidden @change="onPickAudio" />
+          </label>
           <el-input
             v-model="input"
             type="textarea"
@@ -245,7 +410,15 @@ onMounted(async () => {
             <AppIcon name="chat" :size="20" />
           </button>
         </div>
-        <p class="hint meta">Enter 发送 · 写操作会先弹出确认</p>
+        <p class="hint meta">
+          {{
+            recording
+              ? '正在录音…再点一次结束（最长 60 秒）'
+              : transcribing
+                ? '正在识别语音…'
+                : 'Enter 发送 · 写操作会先弹出确认 · 点回复右下角可朗读'
+          }}
+        </p>
       </footer>
     </section>
 
@@ -509,6 +682,82 @@ onMounted(async () => {
   display: flex;
   gap: 10px;
   align-items: flex-end;
+}
+
+/* 录音 / 上传：和发送按钮同高，满足 44px 点击区 */
+.tool-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, transform 0.12s var(--ease);
+}
+
+.tool-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.tool-btn:active {
+  transform: scale(0.96);
+}
+
+.tool-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tool-btn.rec {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  animation: rec-pulse 1.4s ease-in-out infinite;
+}
+
+.tool-btn.busy {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+@keyframes rec-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0.14);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(0, 0, 0, 0);
+  }
+}
+
+.play-btn {
+  display: block;
+  margin: 6px 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  place-items: center;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.play-btn:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.play-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .send-btn {

@@ -1,32 +1,50 @@
-"""语音入口（P0 Mock）：音频 → 文字。
+"""语音入口：音频 → 文字。
 
-手册要求"先做入口、Mock 即可"。真实 ASR（火山/讯飞/阿里）在 P1 接入，
-接口形状保持不变：上传音频 → 返回文本，下游走与文字完全相同的理解链路。
+链路和文字完全一致：转写结果直接进 `/api/chat`，下游不区分"说的"还是"打的"。
+真实识别走硅基流动（SILICONFLOW_API_KEY）；没配 Key 就是 Mock，返回固定文本。
 """
 
 from __future__ import annotations
 
 from fastapi import APIRouter, File, UploadFile
 
-from app.services.errors import ValidationError
+from app.providers.asr import ASRError, asr_provider_name, get_asr_provider
+from app.providers.asr.audio import normalize_audio
+from app.services.errors import ServiceUnavailable, ValidationError
 
 router = APIRouter(prefix="/asr", tags=["asr"])
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
-MOCK_TEXT = "帮我查一下明天有几节课"
+
+
+@router.get("/status")
+def status() -> dict:
+    """前端据此决定录音按钮是否显示"识别中"文案，以及是否提示未配置。"""
+    return {"provider": asr_provider_name(), "max_bytes": MAX_AUDIO_BYTES}
 
 
 @router.post("/transcribe")
-async def transcribe(file: UploadFile = File(..., description="语音片段（m4a/mp3/wav）")) -> dict:
+async def transcribe(
+    file: UploadFile = File(..., description="语音片段（webm/m4a/mp3/wav）"),
+) -> dict:
     content = await file.read()
     if not content:
         raise ValidationError("音频为空")
     if len(content) > MAX_AUDIO_BYTES:
         raise ValidationError("音频太大（上限 10MB）")
 
-    return {
-        "text": MOCK_TEXT,
-        "provider": "mock",
+    audio, filename = normalize_audio(content, file.filename or "audio.webm")
+    provider = get_asr_provider()
+    try:
+        transcript = provider.transcribe(audio, filename)
+    except ASRError as exc:
+        raise ServiceUnavailable(f"语音识别失败：{exc.message}") from exc
+
+    body = {
+        "text": transcript.text,
+        "provider": transcript.provider,
         "filename": file.filename,
-        "note": "ASR 为 Mock：真实接入后这里返回识别文本，下游逻辑不变",
     }
+    if transcript.provider == "mock":
+        body["note"] = "ASR 为 Mock：在 .env 填 SILICONFLOW_API_KEY 后自动切到真实识别"
+    return body

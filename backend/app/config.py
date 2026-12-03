@@ -57,6 +57,19 @@ class Settings(BaseSettings):
     sms_sign_name: str = ""
     sms_template_code: str = ""
 
+    # 语音：硅基流动一个 Key 同时管 ASR + TTS（https://api.siliconflow.cn/v1）
+    # provider=auto 的语义：配了 Key 就用真实通道，没配就退回 Mock，保证 clone 下来能跑。
+    siliconflow_api_key: str = ""
+    asr_provider: str = "auto"  # auto | mock | siliconflow
+    asr_base_url: str = "https://api.siliconflow.cn/v1"
+    asr_model: str = "FunAudioLLM/SenseVoiceSmall"
+    asr_timeout: float = 30.0
+    tts_provider: str = "auto"  # auto | mock | siliconflow
+    tts_base_url: str = "https://api.siliconflow.cn/v1"
+    tts_model: str = "FunAudioLLM/CosyVoice2-0.5B"
+    tts_voice: str = "FunAudioLLM/CosyVoice2-0.5B:anna"
+    tts_timeout: float = 30.0
+
 
 @lru_cache
 def get_settings() -> Settings:

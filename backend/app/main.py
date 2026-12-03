@@ -16,6 +16,7 @@ from app.api.routes import (
     notifications,
     schedules,
     students,
+    tts,
     vision,
 )
 from app.config import get_settings
@@ -79,6 +80,7 @@ app.include_router(conversations.router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
 app.include_router(vision.router, prefix="/api")
 app.include_router(asr.router, prefix="/api")
+app.include_router(tts.router, prefix="/api")
 app.include_router(confirm.router)
 
 

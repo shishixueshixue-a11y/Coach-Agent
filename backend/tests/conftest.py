@@ -15,6 +15,9 @@ import os
 
 # 必须在 import app.* 之前设置：get_settings() 有 lru_cache，第一次读就定终生了
 os.environ["MAP_PROVIDER"] = "mock"
+# 音频同理：测试绝不联网、绝不花钱。真实 Provider 的参数拼装用假 client 单独测。
+os.environ["ASR_PROVIDER"] = "mock"
+os.environ["TTS_PROVIDER"] = "mock"
 
 import pytest  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402

@@ -501,6 +501,9 @@ STORAGE_PROVIDER=none
 
 ### 12.9 语音改用硅基流动：一个 Key 打通 ASR + TTS
 
+> 状态：**已落地**（`app/providers/asr|tts/`、`/api/asr/*`、`/api/tts/*`，117 个测试全绿）。
+> 现有 `.env` 里的 Key 本身就是硅基流动的（原来误填在 dashscope 域名下，已修正），所以 ASR/TTS 现在就是真跑。
+
 **结论：可以，而且比百炼更省事。** 硅基流动把语音和文本放在同一个 OpenAI 风格的 `/v1` 下，同一个 Bearer Key 就能调 ASR、TTS，顺带还有视觉和文本模型。
 
 | 能力 | 推荐模型 | 端点 | 返回 |

@@ -118,6 +118,24 @@ cd backend
 - 图片入口：`POST /api/vision/extract-address`（上传地址截图 → 地址 + 经纬度）；语音入口：`POST /api/asr/transcribe`（P0 Mock）。
 - 发送失败会重试（1s/5s/30s），状态与 `retry_count` 都落库。
 
+## 语音输入与朗读
+
+教练可以直接说话：录音（或上传录音文件）→ 转写 → 走**与文字完全相同**的对话链路；助手的回复点右下角小喇叭即可朗读。
+
+```powershell
+# 1) .env 填 SILICONFLOW_API_KEY（硅基流动，一个 Key 同时管 ASR + TTS）
+# 2) 一条命令验证 TTS → ASR 回环
+cd backend
+.\.venv\Scripts\python.exe -m scripts.smoke_speech
+.\.venv\Scripts\python.exe -m scripts.smoke_speech --text "把王芳改到周四下午三点" --save out.mp3
+```
+
+- 转写：`POST /api/asr/transcribe`（webm/m4a/mp3/wav，≤10MB）→ `{"text","provider"}`；webm/opus 会先用 ffmpeg 转 mp3。
+- 朗读：`GET /api/tts/status` 决定走服务端还是浏览器；`POST /api/tts/speak` 直接返回 mp3 字节。
+- `ASR_PROVIDER=auto` / `TTS_PROVIDER=auto` 的语义：**有 Key 走真实通道，没 Key 自动降级**（ASR→Mock，TTS→浏览器朗读）。
+- 浏览器麦克风只在 HTTPS 或 localhost 可用；用 IP 直连访问时点「上传录音」，手机会调起系统录音机。
+- 已知现象：英文缩写会掉字母（`望京SOHO` → `望京oho`），排课尽量说中文地名。
+
 ## 前端
 
 ```powershell
@@ -139,7 +157,7 @@ npm run dev        # http://localhost:5173
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m pytest -q              # 95 passed
+.\.venv\Scripts\python.exe -m pytest -q              # 117 passed
 .\.venv\Scripts\python.exe -m scripts.verify_p0      # P0 核验 18 项
 ```
 
