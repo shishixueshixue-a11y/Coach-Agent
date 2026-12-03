@@ -43,3 +43,33 @@ def solve_schedule(
         infeasible=body["infeasible"],
         violations=violations,
     )
+
+
+@router.post("/{schedule_id}/confirm")
+def confirm_schedule_endpoint(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    coach_id: int = Depends(get_current_coach_id),
+) -> dict:
+    """教练确认排课方案：生成课程并批量发通知（Mock）。
+
+    这是"教练确认之前不得发送任何通知"的落点，也是闭环的起点。
+    """
+    from app.scheduling.service import confirm_schedule
+
+    schedule, lessons, notifications = confirm_schedule(db, coach_id, schedule_id)
+    return {
+        "schedule_id": schedule.id,
+        "schedule_status": schedule.status,
+        "lessons_created": len(lessons),
+        "notifications": [
+            {
+                "id": item.id,
+                "lesson_id": item.lesson_id,
+                "status": item.status,
+                "retry_count": item.retry_count,
+            }
+            for item in notifications
+        ],
+        "confirm_links": [f"{item.confirm_token}" for item in notifications if item.confirm_token],
+    }

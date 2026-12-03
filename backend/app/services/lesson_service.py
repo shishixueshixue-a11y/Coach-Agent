@@ -108,6 +108,7 @@ class LessonService:
         lat: float | None = None,
         source: str = LessonSource.MANUAL,
         status: str | None = None,
+        schedule_id: int | None = None,
     ) -> Lesson:
         start_at = ensure_aware(start_at)
         end_at = ensure_aware(end_at)
@@ -145,6 +146,7 @@ class LessonService:
             lat=lat,
             status=status or LessonStatus.PENDING,
             source=source,
+            schedule_id=schedule_id,
         )
         draft = _Draft(
             coach_id=coach_id,

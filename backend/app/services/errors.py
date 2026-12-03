@@ -44,3 +44,10 @@ class NotFoundError(AppError):
 
     code = "NOT_FOUND"
     status_code = 404
+
+
+class ServiceUnavailable(AppError):
+    """外部能力暂时不可用（视觉模型、识别服务）。503 而不是 500。"""
+
+    code = "SERVICE_UNAVAILABLE"
+    status_code = 503

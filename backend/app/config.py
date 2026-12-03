@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     app_env: str = "dev"
     database_url: str = "postgresql+psycopg://app:app@localhost:5432/coach"
     frontend_origin: str = "http://localhost:5173"
+    # 短信里确认链接用的域名（本地演示直接指向 API）
+    public_base_url: str = "http://127.0.0.1:8000"
     jwt_secret: str = "change-me"
 
     amap_key: str = ""
@@ -37,6 +39,9 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com"
     llm_model: str = "deepseek-chat"
+
+    # 视觉：mock（默认，手册允许"模型可 Mock"）/ qwen（需 dashscope 可用）
+    vision_provider: str = "mock"
 
     vision_api_key: str = ""
     vision_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
