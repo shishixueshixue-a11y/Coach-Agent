@@ -1,8 +1,11 @@
 <script setup>
-import { onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { api, errorText } from '../api/client'
+import AppIcon from '../components/AppIcon.vue'
 
+const router = useRouter()
 const students = ref([])
 const loading = ref(false)
 const dialog = ref(false)
@@ -25,6 +28,8 @@ const statusMap = {
   deleted: { label: '已删除', type: 'danger' }
 }
 
+const activeCount = computed(() => students.value.filter((s) => s.status === 'active').length)
+
 async function load() {
   loading.value = true
   try {
@@ -35,6 +40,10 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+function openDetail(student) {
+  router.push(`/students/${student.id}`)
 }
 
 function openCreate() {
@@ -60,90 +69,43 @@ async function createStudent() {
   }
 }
 
-async function changeStatus(row, status) {
-  const label = statusMap[status].label
-  try {
-    await ElMessageBox.confirm(`确认把「${row.name}」改为${label}吗？`, '状态变更', {
-      type: 'warning'
-    })
-  } catch {
-    return
-  }
-  try {
-    await api.patch(`/students/${row.id}/status`, { status })
-    ElMessage.success(`已改为${label}`)
-    await load()
-  } catch (err) {
-    ElMessage.error(errorText(err))
-  }
-}
-
 onMounted(load)
 </script>
 
 <template>
-  <el-card shadow="never">
-    <template #header>
-      <div class="card-header">
-        <span>学员档案</span>
-        <div class="actions">
-          <el-tag type="info" size="small">共 {{ students.length }} 人</el-tag>
-          <el-button type="primary" size="small" @click="openCreate">新增学员</el-button>
-        </div>
+  <div class="page">
+    <header class="head enter">
+      <div>
+        <h1 class="title-lg">学员</h1>
+        <p class="meta">{{ students.length }} 人 · {{ activeCount }} 人在学</p>
       </div>
-    </template>
+      <el-button type="primary" round @click="openCreate">新增</el-button>
+    </header>
 
-    <el-table v-loading="loading" :data="students" stripe style="width: 100%">
-      <el-table-column prop="id" label="ID" width="64" />
-      <el-table-column prop="name" label="姓名" width="100" />
-      <el-table-column prop="phone" label="手机号" width="130" />
-      <el-table-column prop="address" label="上课地址" min-width="200" show-overflow-tooltip />
-      <el-table-column label="状态" width="96">
-        <template #default="{ row }">
-          <el-tag :type="statusMap[row.status]?.type" size="small">
-            {{ statusMap[row.status]?.label || row.status }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="课时（购买/驾驶/工作）" width="176">
-        <template #default="{ row }">
-          {{ row.purchased_minutes }} / {{ row.driving_minutes }} / {{ row.work_minutes }}
-        </template>
-      </el-table-column>
-      <el-table-column label="偏好时长" width="96">
-        <template #default="{ row }">{{ row.preferred_duration || '-' }} 分钟</template>
-      </el-table-column>
-      <el-table-column label="操作" width="190" fixed="right">
-        <template #default="{ row }">
-          <el-button
-            v-if="row.status === 'active'"
-            size="small"
-            text
-            type="warning"
-            @click="changeStatus(row, 'paused')"
-          >
-            暂停
-          </el-button>
-          <el-button
-            v-if="row.status === 'active'"
-            size="small"
-            text
-            @click="changeStatus(row, 'graduated')"
-          >
-            毕业
-          </el-button>
-          <el-button
-            v-if="row.status === 'paused'"
-            size="small"
-            text
-            type="success"
-            @click="changeStatus(row, 'active')"
-          >
-            恢复
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <section class="list card enter enter-1" v-loading="loading">
+      <button
+        v-for="student in students"
+        :key="student.id"
+        type="button"
+        class="item"
+        @click="openDetail(student)"
+      >
+        <span class="initial">{{ student.name.slice(0, 1) }}</span>
+        <span class="main">
+          <span class="name">{{ student.name }}</span>
+          <span class="meta">ID {{ student.id }}</span>
+        </span>
+        <span class="status-dot" :class="student.status" />
+        <AppIcon name="back" class="chevron" :size="18" />
+      </button>
+
+      <div v-if="!loading && students.length === 0" class="empty">
+        <p class="muted">还没有学员</p>
+        <el-button type="primary" round @click="openCreate">新增第一个学员</el-button>
+      </div>
+    </section>
+
+    <p class="foot meta enter enter-2">点任意一行查看档案、课时与偏好</p>
 
     <el-dialog v-model="dialog" title="新增学员" width="520px">
       <el-form label-width="96px">
@@ -176,25 +138,126 @@ onMounted(load)
         <el-button type="primary" :loading="saving" @click="createStudent">建档</el-button>
       </template>
     </el-dialog>
-  </el-card>
+  </div>
 </template>
 
 <style scoped>
-.card-header {
+.head {
   display: flex;
+  align-items: flex-end;
   justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.list {
+  padding: 0;
+}
+
+.item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s var(--ease);
+}
+
+.item:first-child {
+  border-top: 0;
+}
+
+.item:hover,
+.item:active {
+  background: var(--surface-2);
+}
+
+.initial {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.name {
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  flex-shrink: 0;
+}
+
+.status-dot.active {
+  background: var(--ok);
+}
+
+.status-dot.paused {
+  background: var(--warn);
+}
+
+.status-dot.graduated {
+  background: var(--line-strong);
+}
+
+.status-dot.deleted {
+  background: var(--danger);
+}
+
+.chevron {
+  color: var(--muted);
+  transform: rotate(180deg);
+  flex-shrink: 0;
+}
+
+.empty {
+  padding: 40px 18px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   align-items: center;
 }
 
-.actions {
-  display: flex;
-  gap: 10px;
-  align-items: center;
+.foot {
+  margin-top: 12px;
+  text-align: center;
 }
 
 .unit {
   margin-left: 8px;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
+}
+
+@media (max-width: 420px) {
+  .head h1 {
+    font-size: 22px;
+  }
 }
 </style>

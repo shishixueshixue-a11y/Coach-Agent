@@ -12,6 +12,11 @@ const routes = [
   { path: '/login', name: 'login', component: () => import('../pages/LoginPage.vue') },
   { path: '/chat', name: 'chat', component: () => import('../pages/ChatPage.vue') },
   { path: '/students', name: 'students', component: () => import('../pages/StudentsPage.vue') },
+  {
+    path: '/students/:id',
+    name: 'student-detail',
+    component: () => import('../pages/StudentDetailPage.vue')
+  },
   { path: '/schedule', name: 'schedule', component: () => import('../pages/SchedulePage.vue') },
   { path: '/calendar', name: 'calendar', component: () => import('../pages/CalendarPage.vue') },
   { path: '/me', name: 'me', component: () => import('../pages/ProfilePage.vue') },
