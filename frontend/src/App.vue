@@ -1,7 +1,6 @@
 <script setup>
 import { useRoute } from 'vue-router'
 
-// 顶部导航 + 内容区。页面切换交给 vue-router，App 不关心具体页面逻辑。
 const route = useRoute()
 </script>
 
@@ -17,9 +16,11 @@ const route = useRoute()
         class="app-nav"
       >
         <el-menu-item index="/chat">对话</el-menu-item>
+        <el-menu-item index="/students">学员</el-menu-item>
         <el-menu-item index="/schedule">排课</el-menu-item>
         <el-menu-item index="/calendar">日历</el-menu-item>
       </el-menu>
+      <span class="hint">教练端 · 写操作会先让你确认</span>
     </el-header>
 
     <el-main class="app-main">
@@ -36,23 +37,34 @@ const route = useRoute()
 .app-header {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 20px;
   border-bottom: 1px solid var(--el-border-color-light);
   background: #fff;
+  position: sticky;
+  top: 0;
+  z-index: 10;
 }
 
 .brand {
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
+  color: #1f2937;
 }
 
 .app-nav {
   border-bottom: none;
+  flex: 1;
+}
+
+.hint {
+  font-size: 12px;
+  color: #909399;
+  white-space: nowrap;
 }
 
 .app-main {
   background: #f5f7fa;
-  padding: 24px;
+  padding: 20px;
 }
 </style>

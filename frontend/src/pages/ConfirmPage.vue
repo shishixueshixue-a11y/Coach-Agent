@@ -1,26 +1,33 @@
 <script setup>
 import { useRoute } from 'vue-router'
 
-// 学员点短信里的链接进来：/confirm/<token>
-// 这个页面不需要登录，token 本身就是凭证（后端校验签名与有效期）。
-// M7 实现：展示课程信息 -> 点"确认参加" -> POST /api/confirm/<token>。
+// 学员确认页实际由后端渲染（/confirm/<token>），这样短信链接不依赖前端构建产物。
+// 这个路由只负责把教练/演示者引导到正确的地址。
 const route = useRoute()
+const backendUrl = `http://127.0.0.1:8000/confirm/${route.params.token}`
 </script>
 
 <template>
-  <el-card shadow="never" class="confirm-card">
-    <template #header>课程确认</template>
-
-    <el-result icon="info" title="确认页待实现" sub-title="M7 会在这里展示课程时间、地点，并提供确认按钮。">
-      <template #extra>
-        <el-tag>token: {{ route.params.token }}</el-tag>
-      </template>
-    </el-result>
-  </el-card>
+  <div class="wrap">
+    <el-card shadow="never" class="card">
+      <template #header>课程确认</template>
+      <el-result
+        icon="info"
+        title="确认页由后端直接渲染"
+        sub-title="短信里的链接指向带签名的确认页，打开即可确认课程。"
+      >
+        <template #extra>
+          <el-button type="primary" tag="a" :href="backendUrl" target="_blank" rel="noopener">
+            打开确认页
+          </el-button>
+        </template>
+      </el-result>
+    </el-card>
+  </div>
 </template>
 
 <style scoped>
-.confirm-card {
+.wrap {
   max-width: 560px;
   margin: 0 auto;
 }

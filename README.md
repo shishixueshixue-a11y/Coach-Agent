@@ -117,6 +117,30 @@ cd backend
 - 图片入口：`POST /api/vision/extract-address`（上传地址截图 → 地址 + 经纬度）；语音入口：`POST /api/asr/transcribe`（P0 Mock）。
 - 发送失败会重试（1s/5s/30s），状态与 `retry_count` 都落库。
 
+## 前端
+
+```powershell
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
+```
+
+> 没有 pnpm 就用 npm；`npm install` 需要能 spawn 子进程（esbuild），在部分受限环境里要先解除限制。
+> 若 `npm run dev` 报 esbuild `spawn EPERM`，可用 `node node_modules\vite\bin\vite.js --host 127.0.0.1 --port 5173` 直接起。
+
+页面：`/chat` 对话 · `/students` 学员 · `/schedule` 排课 · `/calendar` 日历。
+学员确认页由后端渲染：`http://127.0.0.1:8000/confirm/<token>`。
+
+## 验收
+
+完整的"点一遍"清单见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)：教练视角 4 个页面 + 学员视角确认页 + 边界场景与预期结果。
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pytest -q              # 95 passed
+.\.venv\Scripts\python.exe -m scripts.verify_p0      # P0 核验 18 项
+```
+
 ## 文档
 
 - [开工清单（照着做）](docs/CHECKLIST.md)
