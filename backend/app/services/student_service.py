@@ -38,12 +38,30 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
 
 # 允许通过 update 修改的字段。driving_minutes / work_minutes 刻意不在里面：
 # 课时必须走课程完成或 adjust_minutes（带审计），否则账目不可追溯。
+NULLABLE_PREFERENCES = {"preferred_duration", "preferred_weekdays"}
+
+
+def _normalize_weekdays(value: object) -> list[int] | None:
+    """星期偏好统一成 1..7 的升序去重数组；null 表示不限。"""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValidationError("星期偏好必须是数组", field="preferred_weekdays")
+    days: set[int] = set()
+    for item in value:
+        if not isinstance(item, int) or not (1 <= item <= 7):
+            raise ValidationError("星期只能是 1-7（1=周一）", field="preferred_weekdays")
+        days.add(item)
+    return sorted(days) or None
+
+
 EDITABLE_FIELDS = {
     "name",
     "phone",
     "address",
     "city",
     "preferred_duration",
+    "preferred_weekdays",
     "time_preference_hard",
     "time_preference_soft",
     "note",
@@ -86,6 +104,7 @@ class StudentService:
         city: str | None = None,
         purchased_minutes: int = 0,
         preferred_duration: int | None = None,
+        preferred_weekdays: list[int] | None = None,
         time_preference_hard: str | None = None,
         time_preference_soft: str | None = None,
         note: str | None = None,
@@ -130,6 +149,7 @@ class StudentService:
             status=StudentStatus.ACTIVE,
             purchased_minutes=purchased_minutes,
             preferred_duration=preferred_duration,
+            preferred_weekdays=_normalize_weekdays(preferred_weekdays),
             time_preference_hard=time_preference_hard,
             time_preference_soft=time_preference_soft,
             note=note,
@@ -183,8 +203,12 @@ class StudentService:
                     f"每节课时长只能是 {DURATIONS} 分钟之一", field="preferred_duration"
                 )
 
+        if "preferred_weekdays" in patch:
+            patch["preferred_weekdays"] = _normalize_weekdays(patch["preferred_weekdays"])
+
         for field, value in patch.items():
-            if value is not None:
+            # 偏好类字段允许显式清空（传 null）；其余字段 null 表示"不改"
+            if value is not None or field in NULLABLE_PREFERENCES:
                 setattr(student, field, value)
 
         # 地址变了但没给新坐标：必须重新 geocode，否则旧坐标会跟着新地址跑

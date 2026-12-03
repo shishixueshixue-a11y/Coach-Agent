@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorText } from '../api/client'
 import { fmtTime, todayISO } from '../utils/time'
+import StudentPreferenceDialog from '../components/StudentPreferenceDialog.vue'
 
 /**
  * 日历（月视图）+ 当天详情。
@@ -20,6 +21,12 @@ const dayLessons = ref([])
 const loadingMonth = ref(false)
 const loadingDay = ref(false)
 const students = ref([])
+const profile = ref(null)
+
+// 当天路线：出发地 → 学员1 → 学员2 …（不画返程），每段里程/耗时来自 /api/map/route
+const routeLegs = ref([])
+const routeTotals = ref(null)
+const loadingRoute = ref(false)
 
 const STATUS = {
   pending: { label: '待确认', cls: 'pending' },
@@ -117,6 +124,90 @@ async function loadDay() {
   } finally {
     loadingDay.value = false
   }
+  await loadRoute()
+}
+
+// ---------------- 当天路线 ----------------
+function studentOf(lesson) {
+  return students.value.find((s) => s.id === lesson.student_id) || null
+}
+
+const dayStops = computed(() =>
+  dayLessons.value.filter((l) => l.type === 'lesson' && l.status !== 'cancelled')
+)
+
+const hasDepot = computed(() => Boolean(profile.value?.depot_lng && profile.value?.depot_lat))
+
+async function loadRoute() {
+  routeLegs.value = []
+  routeTotals.value = null
+  if (!hasDepot.value) return
+
+  const points = [[profile.value.depot_lng, profile.value.depot_lat]]
+  let missing = false
+  dayStops.value.forEach((l) => {
+    const s = studentOf(l)
+    if (!s?.lng || !s?.lat) {
+      missing = true
+      return
+    }
+    points.push([s.lng, s.lat])
+  })
+  // 只要有一个学员缺坐标，整条路线就不画：否则段与段会对错人
+  if (missing || points.length < 2) return
+
+  loadingRoute.value = true
+  try {
+    const { data } = await api.post('/map/route', { points })
+    routeLegs.value = data.legs
+    routeTotals.value = data
+  } catch {
+    // 路线算不出来不该挡住日程：保留课程列表，只是不显示里程
+    routeLegs.value = []
+  } finally {
+    loadingRoute.value = false
+  }
+}
+
+// 事件类课程不参与路线，所以不能用列表下标直接对 routeLegs 取值
+const legIndexByLesson = computed(() => {
+  const map = {}
+  let leg = 0
+  dayLessons.value.forEach((l) => {
+    if (l.type === 'lesson' && l.status !== 'cancelled') {
+      map[l.id] = leg
+      leg += 1
+    }
+  })
+  return map
+})
+
+function legTextFor(lesson) {
+  const index = legIndexByLesson.value[lesson.id]
+  const leg = index === undefined ? null : routeLegs.value[index]
+  if (!leg) return ''
+  return `${(leg.distance_m / 1000).toFixed(1)} km · ${Math.round(leg.duration_s / 60)} 分钟`
+}
+
+const routeTotalText = computed(() => {
+  if (!routeTotals.value) return ''
+  const km = (routeTotals.value.distance_m / 1000).toFixed(1)
+  return `${km} km · 驾车约 ${routeTotals.value.duration_minutes} 分钟`
+})
+
+// ---------------- 学员偏好 ----------------
+const prefVisible = ref(false)
+const prefStudent = ref(null)
+
+function openPreference(student) {
+  if (!student) return
+  prefStudent.value = student
+  prefVisible.value = true
+}
+
+function onPrefSaved(data) {
+  const idx = students.value.findIndex((s) => s.id === data.id)
+  if (idx >= 0) students.value[idx] = data
 }
 
 async function reloadAll() {
@@ -300,8 +391,19 @@ async function saveCreate() {
   }
 }
 
+async function loadProfile() {
+  try {
+    const { data } = await api.get('/coach/profile')
+    profile.value = data
+  } catch {
+    profile.value = null
+  }
+}
+
 onMounted(async () => {
-  await Promise.all([loadMonth(), loadDay(), loadStudents()])
+  // 先把学员与出发地拿到：当天路线要用它们的坐标
+  await Promise.all([loadStudents(), loadProfile()])
+  await Promise.all([loadMonth(), loadDay()])
 })
 </script>
 
@@ -334,7 +436,7 @@ onMounted(async () => {
           <span class="day-num">{{ cell.day }}</span>
           <span class="chips">
             <span
-              v-for="l in cell.lessons.slice(0, 2)"
+              v-for="l in cell.lessons"
               :key="l.id"
               class="chip"
               :class="STATUS[l.status]?.cls"
@@ -343,7 +445,6 @@ onMounted(async () => {
               <span class="chip-time">{{ fmtTime(l.start_at) }}</span>
               <span class="chip-name">{{ l.student_name || '事务' }}</span>
             </span>
-            <span v-if="cell.lessons.length > 2" class="more">+{{ cell.lessons.length - 2 }}</span>
           </span>
         </button>
       </div>
@@ -368,25 +469,48 @@ onMounted(async () => {
         <span class="meta">{{ loadingDay ? '加载中…' : '这天还没有安排' }}</span>
       </div>
 
-      <ul v-else class="day-list">
-        <li v-for="l in dayLessons" :key="l.id" class="day-row">
-          <div class="time-col">
-            <span class="time">{{ fmtTime(l.start_at) }}</span>
-            <span class="meta">{{ fmtTime(l.end_at) }}</span>
-          </div>
-          <div class="info-col">
-            <span class="name">{{ l.student_name || '个人事务' }}</span>
-            <span class="meta ellipsis">{{ l.address || '地点待定' }}</span>
-          </div>
-          <span class="badge" :class="STATUS[l.status]?.cls">
-            {{ STATUS[l.status]?.label || l.status }}
+      <template v-else>
+        <div v-if="hasDepot" class="route-head">
+          <span class="route-from">出发地 · {{ profile.depot_address }}</span>
+          <span class="meta">
+            {{ loadingRoute ? '路线计算中…' : routeTotalText || '无可算路线' }}
           </span>
-          <div class="ops">
-            <button class="mini" type="button" @click="openEdit(l)">改时间</button>
-            <button class="mini danger" type="button" @click="removeLesson(l)">删除</button>
-          </div>
-        </li>
-      </ul>
+        </div>
+
+        <ul class="day-list">
+          <template v-for="(l, i) in dayLessons" :key="l.id">
+            <li v-if="hasDepot && legTextFor(l)" class="leg-row">
+              <span class="leg-line" />
+              <span class="meta">↓ 上一站到此处 · {{ legTextFor(l) }}</span>
+            </li>
+            <li class="day-row">
+              <div class="time-col">
+                <span class="time">{{ fmtTime(l.start_at) }}</span>
+                <span class="meta">{{ fmtTime(l.end_at) }}</span>
+              </div>
+              <div class="info-col">
+                <span class="name">{{ l.student_name || '个人事务' }}</span>
+                <span class="meta ellipsis">{{ l.address || '地点待定' }}</span>
+              </div>
+              <span class="badge" :class="STATUS[l.status]?.cls">
+                {{ STATUS[l.status]?.label || l.status }}
+              </span>
+              <div class="ops">
+                <button
+                  v-if="l.student_id"
+                  class="mini"
+                  type="button"
+                  @click="openPreference(studentOf(l))"
+                >
+                  偏好
+                </button>
+                <button class="mini" type="button" @click="openEdit(l)">改时间</button>
+                <button class="mini danger" type="button" @click="removeLesson(l)">删除</button>
+              </div>
+            </li>
+          </template>
+        </ul>
+      </template>
     </section>
 
     <!-- 改时间：时分滚动选择器 -->
@@ -419,6 +543,12 @@ onMounted(async () => {
         <el-button type="primary" :loading="editSaving" @click="saveEdit">保存</el-button>
       </template>
     </el-dialog>
+
+    <StudentPreferenceDialog
+      v-model="prefVisible"
+      :student="prefStudent"
+      @saved="onPrefSaved"
+    />
 
     <!-- 手动排课 -->
     <el-dialog v-model="createVisible" title="手动排课" width="380px" align-center>
@@ -680,6 +810,42 @@ onMounted(async () => {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.route-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.route-from {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.leg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 4px 22px;
+}
+
+.leg-line {
+  width: 1px;
+  height: 18px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--line-strong) 0,
+    var(--line-strong) 3px,
+    transparent 3px,
+    transparent 6px
+  );
 }
 
 .mini {

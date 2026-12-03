@@ -16,6 +16,7 @@ class StudentCreate(BaseModel):
     city: str | None = None
     purchased_minutes: int = Field(default=0, ge=0)
     preferred_duration: int | None = None
+    preferred_weekdays: list[int] | None = None
     time_preference_hard: str | None = None
     time_preference_soft: str | None = None
     note: str | None = None
@@ -32,6 +33,7 @@ class StudentUpdate(BaseModel):
     address: str | None = None
     city: str | None = None
     preferred_duration: int | None = None
+    preferred_weekdays: list[int] | None = None
     time_preference_hard: str | None = None
     time_preference_soft: str | None = None
     note: str | None = None
@@ -65,6 +67,7 @@ class StudentOut(BaseModel):
     driving_minutes: int
     work_minutes: int
     preferred_duration: int | None
+    preferred_weekdays: list[int] | None
     time_preference_hard: str | None
     time_preference_soft: str | None
     note: str | None

@@ -48,6 +48,9 @@ class Student(TimestampMixin, Base):
         Integer, default=0, server_default="0", nullable=False
     )
     preferred_duration: Mapped[int | None] = mapped_column(SmallInteger)
+    # 星期偏好：1=周一 … 7=周日。空表示"没有限制"。
+    # 用 JSONB 数组而不是 7 个布尔列：加"每天最多几节"这类扩展时不用再改表。
+    preferred_weekdays: Mapped[list | None] = mapped_column(JSONB)
 
     # 两类累计课时，默认 0，只由课程完成驱动（或手工调整 + 审计）
     driving_minutes: Mapped[int] = mapped_column(

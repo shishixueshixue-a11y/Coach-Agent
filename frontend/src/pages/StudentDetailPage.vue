@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorText } from '../api/client'
 import AppIcon from '../components/AppIcon.vue'
+import StudentPreferenceDialog from '../components/StudentPreferenceDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,6 +21,20 @@ const statusMap = {
 }
 
 const status = computed(() => statusMap[student.value?.status] || { label: '-', type: 'info' })
+
+// ---------------- 偏好 ----------------
+const prefVisible = ref(false)
+const WEEKDAY_LABELS = { 1: '周一', 2: '周二', 3: '周三', 4: '周四', 5: '周五', 6: '周六', 7: '周日' }
+
+const weekdayText = computed(() => {
+  const days = student.value?.preferred_weekdays
+  if (!days || days.length === 0) return '未设置'
+  return days.map((d) => WEEKDAY_LABELS[d] || d).join('、')
+})
+
+function onPrefSaved(data) {
+  student.value = data
+}
 
 const progress = computed(() => {
   const s = student.value
@@ -143,11 +158,18 @@ onMounted(load)
     </section>
 
     <section v-if="student" class="card enter enter-3">
-      <div class="card-head"><span class="card-title">上课偏好</span></div>
+      <div class="card-head">
+        <span class="card-title">上课偏好</span>
+        <button class="pref-btn" type="button" @click="prefVisible = true">编辑偏好</button>
+      </div>
       <ul class="rows">
         <li class="row-item">
           <span class="muted">偏好时长</span>
           <span>{{ student.preferred_duration ? `${student.preferred_duration} 分钟` : '未设置' }}</span>
+        </li>
+        <li class="row-item">
+          <span class="muted">偏好星期</span>
+          <span>{{ weekdayText }}</span>
         </li>
         <li class="row-item">
           <span class="muted">硬性限制</span>
@@ -188,10 +210,29 @@ onMounted(load)
     </div>
 
     <p v-if="!student && loading" class="meta loading">加载中…</p>
+
+    <StudentPreferenceDialog v-model="prefVisible" :student="student" @saved="onPrefSaved" />
   </div>
 </template>
 
 <style scoped>
+.pref-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background-color 0.15s;
+}
+
+.pref-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
 .topbar-row {
   display: flex;
   align-items: center;

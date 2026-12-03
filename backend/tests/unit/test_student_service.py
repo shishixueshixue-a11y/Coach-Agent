@@ -103,3 +103,45 @@ def test_adjust_minutes_writes_audit(db: Session, coach: Coach) -> None:
 
     with pytest.raises(ValidationError):
         service.adjust_minutes(coach.id, student.id, driving_delta=-100, reason="扣回去")
+
+# ---------------- 星期偏好 ----------------
+
+def test_preferred_weekdays_normalized_on_create(db, coach) -> None:
+    student = StudentService(db).create(
+        coach.id,
+        name="偏好测试",
+        phone="13700000001",
+        address="北京市朝阳区望京SOHO",
+        preferred_duration=90,
+        preferred_weekdays=[5, 1, 3, 3],
+    )
+    assert student.preferred_duration == 90
+    assert student.preferred_weekdays == [1, 3, 5]
+
+
+def test_preferred_weekdays_can_be_cleared(db, coach) -> None:
+    svc = StudentService(db)
+    student = svc.create(
+        coach.id,
+        name="清空测试",
+        phone="13700000002",
+        address="北京市朝阳区望京SOHO",
+        preferred_weekdays=[2],
+    )
+    svc.update(coach.id, student.id, preferred_weekdays=None, preferred_duration=None)
+    db.refresh(student)
+    assert student.preferred_weekdays is None
+    assert student.preferred_duration is None
+
+
+def test_preferred_weekdays_rejects_out_of_range(db, coach) -> None:
+    from app.services.errors import ValidationError
+
+    with pytest.raises(ValidationError):
+        StudentService(db).create(
+            coach.id,
+            name="非法星期",
+            phone="13700000003",
+            address="北京市朝阳区望京SOHO",
+            preferred_weekdays=[0, 8],
+        )
