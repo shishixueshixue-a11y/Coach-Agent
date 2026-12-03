@@ -10,6 +10,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 const routes = [
   { path: '/', redirect: '/chat' },
   { path: '/login', name: 'login', component: () => import('../pages/LoginPage.vue') },
+  { path: '/register', name: 'register', component: () => import('../pages/RegisterPage.vue') },
   { path: '/chat', name: 'chat', component: () => import('../pages/ChatPage.vue') },
   { path: '/students', name: 'students', component: () => import('../pages/StudentsPage.vue') },
   {
@@ -32,10 +33,11 @@ const router = createRouter({
 // 这只是前端体验层，真正的鉴权是 P1。
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')
-  if (to.path !== '/login' && !token) {
+  const isPublic = to.path === '/login' || to.path === '/register'
+  if (!isPublic && !token) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
-  if (to.path === '/login' && token) {
+  if (isPublic && token) {
     return { path: '/chat' }
   }
   return true

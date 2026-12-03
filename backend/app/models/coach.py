@@ -17,6 +17,8 @@ class Coach(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     name: Mapped[str | None] = mapped_column(String(64))
     phone: Mapped[str | None] = mapped_column(String(20))
+    # 注册后落库的密码哈希（scrypt）；演示账号走 .env，这里为空
+    password_hash: Mapped[str | None] = mapped_column(String(255))
 
     # 排课起点：地址 + 城市 + 经纬度（高德 geocode 后回填）
     depot_address: Mapped[str] = mapped_column(String(255), nullable=False)

@@ -82,11 +82,16 @@ async function submit() {
           <span class="meta">演示账号</span>
           <code>13900000001 / coach123</code>
         </div>
+
+        <div class="register-link">
+          <span class="meta">还没有账号？</span>
+          <router-link to="/register">用手机号注册</router-link>
+        </div>
       </div>
     </div>
 
     <p class="foot meta enter enter-3">
-      演示环境的单教练门禁；正式版本将接入短信验证码与多账号。
+      注册教练用手机号 + 短信验证码；演示账号保持原样，随时可登录。
     </p>
   </div>
 </template>
@@ -126,6 +131,19 @@ async function submit() {
 
 .hero p {
   margin-top: 8px;
+}
+
+.register-link {
+  margin-top: 14px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.register-link a {
+  color: var(--ink);
+  margin-left: 6px;
+  text-decoration: none;
+  border-bottom: 1px solid var(--line-strong);
 }
 
 .field {

@@ -1,14 +1,15 @@
-"""登录与当前教练资料。
+"""登录、注册与当前教练资料。
 
-P0 是单教练系统，"登录"只做演示级门禁：账号密码来自 `.env`
-（`AUTH_PHONE` / `AUTH_PASSWORD`），签发签名 token 供前端保存。
-真实多用户鉴权（接口级校验）属于 P1，这里不假装它已经存在。
+两种账号并存：
+- **注册教练**：手机号 + 验证码 + 密码，密码用 scrypt 落库（`coaches.password_hash`）；
+- **演示账号**：`.env` 里的 `AUTH_PHONE` / `AUTH_PASSWORD`，不落库，行为与以前完全一致。
+
+这样可以一边演示"真注册"，一边保留原来那条一键登录的老路径。
 """
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -17,17 +18,37 @@ from app.api.deps import get_current_coach_id, get_db
 from app.config import get_settings
 from app.models import Coach, Lesson, Student
 from app.models.enums import StudentStatus
-from app.services.errors import NotFoundError, ValidationError
+from app.providers.sms import get_sms_provider
+from app.providers.sms.base import SmsError
+from app.services.auth_service import (
+    TOKEN_MAX_AGE,
+    authenticate,
+    issue_token,
+)
+from app.services.auth_service import (
+    register as register_coach,
+)
+from app.services.errors import NotFoundError, ServiceUnavailable, ValidationError
 
 router = APIRouter(tags=["auth"])
-
-TOKEN_SALT = "coach-auth"
-TOKEN_MAX_AGE = 7 * 24 * 3600
 
 
 class LoginIn(BaseModel):
     phone: str = Field(min_length=4, max_length=20)
     password: str = Field(min_length=1, max_length=64)
+
+
+class SendCodeIn(BaseModel):
+    phone: str = Field(min_length=4, max_length=20)
+
+
+class RegisterIn(BaseModel):
+    phone: str = Field(min_length=11, max_length=20)
+    code: str = Field(min_length=4, max_length=8, description="短信验证码")
+    password: str = Field(min_length=6, max_length=64)
+    name: str | None = Field(default=None, max_length=64)
+    depot_address: str = Field(default="北京市朝阳区望京SOHO", max_length=255)
+    depot_city: str = Field(default="北京", max_length=32)
 
 
 class CoachProfileOut(BaseModel):
@@ -52,42 +73,66 @@ class LoginOut(BaseModel):
     coach: dict
 
 
-def _serializer() -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(get_settings().jwt_secret, salt=TOKEN_SALT)
+def _login_payload(coach: Coach) -> LoginOut:
+    return LoginOut(
+        token=issue_token(coach.id, coach.phone or ""),
+        expires_in=TOKEN_MAX_AGE,
+        coach={"id": coach.id, "name": coach.name, "phone": coach.phone},
+    )
 
 
-def issue_token(phone: str) -> str:
-    return _serializer().dumps({"phone": phone})
-
-
-def verify_token(token: str) -> str:
+@router.post("/auth/send-code")
+def send_code(payload: SendCodeIn) -> dict:
+    """注册前发验证码。走当前短信通道（pnvs 真发 / mock 打印 123456）。"""
+    phone = payload.phone.strip()
+    provider = get_sms_provider()
+    if not hasattr(provider, "send_verify_code"):
+        raise ValidationError("当前短信通道不支持验证码")
     try:
-        data = _serializer().loads(token, max_age=TOKEN_MAX_AGE)
-    except SignatureExpired as exc:
-        raise ValidationError("登录已过期，请重新登录") from exc
-    except BadSignature as exc:
-        raise ValidationError("登录凭证无效") from exc
-    return str(data.get("phone", ""))
+        result = provider.send_verify_code(phone)
+    except SmsError as exc:
+        raise ServiceUnavailable(f"验证码发送失败：{exc.message}") from exc
+    settings = get_settings()
+    return {
+        "sent": True,
+        "provider": provider.name,
+        "expires_in": settings.sms_verify_valid_minutes * 60,
+        # 只有 Mock 通道会带这个值；真实通道为 None
+        "debug_code": result.debug_code,
+    }
+
+
+@router.post("/auth/register", response_model=LoginOut)
+def register(payload: RegisterIn, db: Session = Depends(get_db)) -> LoginOut:
+    coach = register_coach(
+        db,
+        phone=payload.phone,
+        code=payload.code,
+        password=payload.password,
+        name=payload.name,
+        depot_address=payload.depot_address,
+        depot_city=payload.depot_city,
+    )
+    db.commit()
+    db.refresh(coach)
+    return _login_payload(coach)
 
 
 @router.post("/auth/login", response_model=LoginOut)
 def login(payload: LoginIn, db: Session = Depends(get_db)) -> LoginOut:
-    settings = get_settings()
     phone = payload.phone.strip()
-    if phone != settings.auth_phone or payload.password != settings.auth_password:
-        raise ValidationError("手机号或密码不正确")
+    settings = get_settings()
 
-    coach = db.execute(select(Coach).order_by(Coach.id)).scalars().first()
+    # 先按注册教练查库；查不到再回落到 .env 的演示账号
+    coach = authenticate(db, phone, payload.password)
+    if coach is None:
+        if phone != settings.auth_phone or payload.password != settings.auth_password:
+            raise ValidationError("手机号或密码不正确")
+        coach = db.execute(select(Coach).order_by(Coach.id)).scalars().first()
+        if coach is None:
+            raise NotFoundError("系统里还没有教练，请先运行 python -m scripts.seed")
 
-    return LoginOut(
-        token=issue_token(phone),
-        expires_in=TOKEN_MAX_AGE,
-        coach={
-            "id": coach.id if coach else None,
-            "name": coach.name if coach else "王教练",
-            "phone": coach.phone if coach else settings.auth_phone,
-        },
-    )
+    return _login_payload(coach)
 
 
 @router.get("/coach/profile", response_model=CoachProfileOut)
@@ -125,4 +170,4 @@ def coach_profile(
     )
 
 
-__all__ = ["TOKEN_MAX_AGE", "issue_token", "router", "verify_token"]
+__all__ = ["TOKEN_MAX_AGE", "issue_token", "router"]
