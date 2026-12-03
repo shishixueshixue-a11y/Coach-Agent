@@ -9,7 +9,7 @@ const props = defineProps({
   conversations: { type: Array, default: () => [] },
   activeId: { type: [Number, String], default: null }
 })
-const emit = defineEmits(['select', 'new', 'deleted'])
+const emit = defineEmits(['select', 'deleted'])
 
 const groups = computed(() => {
   const today = todayISO()
@@ -70,11 +70,7 @@ async function remove(item, event) {
 <template>
   <div class="sidebar">
     <div class="side-head">
-      <span class="side-title">对话</span>
-      <button class="new-btn" type="button" @click="emit('new')">
-        <span class="plus">＋</span>
-        新对话
-      </button>
+      <span class="side-title">历史对话</span>
     </div>
 
     <div class="side-list">

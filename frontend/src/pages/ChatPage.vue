@@ -162,7 +162,6 @@ onMounted(async () => {
         :conversations="conversations"
         :active-id="conversationId"
         @select="openConversation"
-        @new="newSession"
         @deleted="afterDelete"
       />
     </aside>
@@ -176,7 +175,10 @@ onMounted(async () => {
           <span class="card-title">对话</span>
           <span class="dot" :class="{ live: conversationId }" />
         </div>
-        <span class="meta">{{ conversationId ? '已保存，可随时回来继续' : '新对话' }}</span>
+        <div class="head-right">
+          <span class="meta status-text">{{ conversationId ? '已保存，可随时回来继续' : '新对话' }}</span>
+          <button class="new-chat-btn" type="button" @click="newSession">＋ 新对话</button>
+        </div>
       </header>
 
       <div ref="listRef" class="stream">
@@ -258,7 +260,6 @@ onMounted(async () => {
         :conversations="conversations"
         :active-id="conversationId"
         @select="openConversation"
-        @new="newSession"
         @deleted="afterDelete"
       />
     </el-drawer>
@@ -294,6 +295,30 @@ onMounted(async () => {
 
 .chat-head {
   flex-shrink: 0;
+}
+
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.new-chat-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s var(--ease), opacity 0.15s;
+}
+
+.new-chat-btn:active {
+  transform: scale(0.97);
 }
 
 .mobile-history {
@@ -515,6 +540,12 @@ onMounted(async () => {
 }
 
 /* 窄屏：侧栏收进左侧抽屉，主区占满 */
+@media (max-width: 520px) {
+  .status-text {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
   .chat-layout {
     grid-template-columns: 1fr;
