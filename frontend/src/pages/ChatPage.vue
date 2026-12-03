@@ -24,15 +24,16 @@ const conversations = ref([])
 const drawerOpen = ref(false)
 
 // ---------------- 图片识别（地址截图 / 纸质资料） ----------------
-const imageInput = ref(null)
+const fileInput = ref(null)
 const imageBusy = ref(false)
+const plusOpen = ref(false)
+const uploadMode = ref('address')
 const ocrVisible = ref(false)
 const ocrSaving = ref(false)
 const ocrTarget = ref(null)
 const chatStudents = ref([])
 const ocrForm = ref({ name: '', phone: '', address: '', lng: null, lat: null })
-const ocrMode = ref('address') // address=地址截图 / paper=纸质资料
-const paperInput = ref(null)
+const ocrMode = ref('address') // address=地址截图 / paper=纸质资料 / file=PDF
 
 // 语音：点麦克风开始/结束录音，识别完把文字填进输入框
 const recording = ref(false)
@@ -336,60 +337,47 @@ async function toggleSpeak(message) {
   window.speechSynthesis.speak(utter)
 }
 
-function pickImage() {
-  imageInput.value?.click()
+function pick(mode) {
+  uploadMode.value = mode
+  ocrMode.value = mode === 'file' ? 'paper' : mode
+  plusOpen.value = false
+  fileInput.value?.click()
 }
 
-async function loadChatStudents() {
-  try {
-    const { data } = await api.get('/students', { params: { limit: 200 } })
-    chatStudents.value = data
-  } catch {
-    chatStudents.value = []
-  }
-}
-
-async function onImage(event) {
+async function onUpload(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
+
   imageBusy.value = true
   try {
     const form = new FormData()
     form.append('file', file)
-    const { data } = await api.post('/vision/extract-address', form)
-    ocrMode.value = 'address'
-    ocrForm.value = { name: '', phone: '', address: data.address, lng: data.lng, lat: data.lat }
-    ocrTarget.value = null
-    if (chatStudents.value.length === 0) await loadChatStudents()
-    ocrVisible.value = true
-  } catch (err) {
-    ElMessage.error(errorText(err))
-  } finally {
-    imageBusy.value = false
-  }
-}
-
-function pickPaper() {
-  paperInput.value?.click()
-}
-
-async function onPaper(event) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (!file) return
-  imageBusy.value = true
-  try {
-    const form = new FormData()
-    form.append('file', file)
-    const { data } = await api.post('/vision/extract-student', form)
-    ocrMode.value = 'paper'
-    ocrForm.value = {
-      name: data.name || '',
-      phone: data.phone || '',
-      address: data.address || '',
-      lng: data.lng,
-      lat: data.lat
+    let data
+    if (uploadMode.value === 'address') {
+      ;({ data } = await api.post('/vision/extract-address', form))
+      ocrMode.value = 'address'
+      ocrForm.value = { name: '', phone: '', address: data.address, lng: data.lng, lat: data.lat }
+    } else if (uploadMode.value === 'paper') {
+      ;({ data } = await api.post('/vision/extract-student', form))
+      ocrMode.value = 'paper'
+      ocrForm.value = {
+        name: data.name || '',
+        phone: data.phone || '',
+        address: data.address || '',
+        lng: data.lng,
+        lat: data.lat
+      }
+    } else {
+      ;({ data } = await api.post('/vision/extract-file', form))
+      ocrMode.value = 'file'
+      ocrForm.value = {
+        name: data.name || '',
+        phone: data.phone || '',
+        address: data.address || '',
+        lng: data.lng,
+        lat: data.lat
+      }
     }
     ocrTarget.value = null
     if (chatStudents.value.length === 0) await loadChatStudents()
@@ -565,37 +553,46 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
+            <el-popover
+              v-model:visible="plusOpen"
+              placement="top-start"
+              :width="196"
+              popper-class="plus-pop"
+            >
+              <template #reference>
+                <button
+                  class="mic-btn"
+                  type="button"
+                  :disabled="imageBusy || sending"
+                  title="上传图片或文件"
+                >
+                  <AppIcon name="plus" :size="18" />
+                </button>
+              </template>
+              <div class="plus-menu">
+                <button type="button" @click="pick('address')">图片识别地址</button>
+                <button type="button" @click="pick('paper')">纸质资料建档</button>
+                <button type="button" @click="pick('file')">上传文件（PDF / 图片）</button>
+              </div>
+            </el-popover>
+
             <button
               class="mic-btn"
               type="button"
               :disabled="transcribing || sending"
-              :title="recording ? '结束录音' : '点一下开始说话'"
+              title="点一下开始说话"
               @click="toggleRecord"
             >
               <AppIcon name="mic" :size="18" />
             </button>
 
-            <button
-              class="mic-btn"
-              type="button"
-              :disabled="imageBusy || sending"
-              title="发图片识别地址"
-              @click="pickImage"
-            >
-              <AppIcon name="image" :size="18" />
-            </button>
-            <input ref="imageInput" type="file" accept="image/*" hidden @change="onImage" />
-
-            <button
-              class="mic-btn"
-              type="button"
-              :disabled="imageBusy || sending"
-              title="拍纸质资料建档"
-              @click="pickPaper"
-            >
-              <AppIcon name="document" :size="18" />
-            </button>
-            <input ref="paperInput" type="file" accept="image/*" hidden @change="onPaper" />
+            <input
+              ref="fileInput"
+              type="file"
+              accept="image/*,application/pdf"
+              hidden
+              @change="onUpload"
+            />
 
             <el-input
               v-model="input"
@@ -635,13 +632,18 @@ onBeforeUnmount(() => {
       />
     </el-drawer>
 
-    <el-dialog v-model="ocrVisible" :title="ocrMode === 'paper' ? '纸质资料识别' : '地址截图识别'" width="380px" align-center>
+    <el-dialog
+      v-model="ocrVisible"
+      :title="ocrMode === 'paper' ? '纸质资料识别' : ocrMode === 'file' ? '文件识别' : '地址截图识别'"
+      width="380px"
+      align-center
+    >
       <div class="ocr-body">
         <p class="meta">
           {{
-            ocrMode === 'paper'
-              ? '已从纸质资料中抽取字段，核对后再建档（识别结果不会自动入库）。'
-              : '已从图片中识别出地址，可以直接建档，或更新到已有学员。'
+            ocrMode === 'address'
+              ? '已从图片中识别出地址，可以直接建档，或更新到已有学员。'
+              : '已从资料中抽取字段，核对后再建档（识别结果不会自动入库）。'
           }}
         </p>
 
@@ -691,6 +693,35 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* “＋”菜单：弹层挂在 body 上，作用域样式要用 :global */
+:global(.plus-pop.el-popover) {
+  padding: 6px;
+}
+
+:global(.plus-pop .plus-menu) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:global(.plus-pop .plus-menu button) {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:global(.plus-pop .plus-menu button:hover) {
+  background: var(--surface-2);
+}
+
 .ocr-body .ocr-field {
   margin-bottom: 12px;
 }
