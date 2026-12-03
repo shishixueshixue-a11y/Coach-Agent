@@ -242,6 +242,24 @@ onMounted(load)
 
 .edit-body .two > div {
   flex: 1 1 0;
+  /* 关键：允许收缩，否则时间选择器（默认 220px 宽）会把右列顶出弹窗 */
+  min-width: 0;
+}
+
+/* 时间选择器默认固定宽度，这里强制跟随列宽 */
+.edit-body .two :deep(.el-date-editor.el-input),
+.edit-body .two :deep(.el-input) {
+  width: 100%;
+}
+
+.edit-body .two :deep(.el-input__wrapper) {
+  min-width: 0;
+}
+
+@media (max-width: 420px) {
+  .edit-body .two {
+    flex-direction: column;
+  }
 }
 
 .edit-body label {
