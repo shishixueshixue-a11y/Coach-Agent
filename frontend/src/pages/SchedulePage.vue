@@ -287,10 +287,9 @@ onMounted(loadStudents)
               v-model="selected"
               multiple
               filterable
-              collapse-tags
-              collapse-tags-tooltip
               placeholder="仅活跃学员可选"
               style="width: 100%"
+              class="student-select"
             >
               <el-option v-for="s in students" :key="s.id" :label="s.name" :value="s.id" />
             </el-select>
@@ -499,10 +498,44 @@ onMounted(loadStudents)
 </template>
 
 <style scoped>
+/* 选中的学员全部展示姓名，不折叠成 +N；放不下就换行 */
+.student-select :deep(.el-select__wrapper) {
+  align-items: flex-start;
+  min-height: 40px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.student-select :deep(.el-select__selection) {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.student-select :deep(.el-tag) {
+  max-width: none;
+}
+
 .head-actions {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+/* 选中的学员全部展示姓名，不折叠成 +N；放不下就换行 */
+.student-select :deep(.el-select__wrapper) {
+  align-items: flex-start;
+  min-height: 40px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.student-select :deep(.el-select__selection) {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.student-select :deep(.el-tag) {
+  max-width: none;
 }
 
 .head-center {
