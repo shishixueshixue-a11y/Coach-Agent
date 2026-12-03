@@ -1,0 +1,75 @@
+name: eval
+
+# 对话评测：冒烟跑 5 条，防止改提示词把基本能力改坏。
+# 需要仓库 Secrets：LLM_API_KEY（必需）、LANGSMITH_API_KEY（可选，想上传 Dataset 才需要）
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每周一 09:00（UTC+8）跑一次
+    - cron: "0 1 * * 1"
+  push:
+    paths:
+      - "backend/app/agent/**"
+      - "backend/evals/**"
+      - "backend/app/scheduling/**"
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: coach
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app -d coach"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://app:app@localhost:5432/coach
+      MAP_PROVIDER: mock
+      SMS_PROVIDER: mock
+      AGENT_CHECKPOINTER: memory
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_BASE_URL: https://api.deepseek.com
+      LLM_MODEL: deepseek-flash
+      LANGSMITH_TRACING: "false"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: 安装依赖
+        run: uv sync
+
+      - name: 建表
+        run: uv run alembic upgrade head
+
+      - name: 塞种子数据
+        run: uv run python -m scripts.seed
+
+      - name: 冒烟评测（5 条）
+        run: uv run python -m evals.run --limit 5
+
+      - name: 上传报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: backend/evals/report.json
+          retention-days: 14

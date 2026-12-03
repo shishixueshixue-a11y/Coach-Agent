@@ -33,3 +33,6 @@ data/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 评估候选是从真实对话里捞的，可能含学员信息，不入库
+backend/evals/candidates.jsonl
