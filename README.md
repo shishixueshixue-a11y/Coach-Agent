@@ -72,6 +72,22 @@ cd backend
 - 免费额度按日 5000 次计，本项目一次完整预热约 28 次调用，足够反复演示。
 - 地址要写全（"通州区**新华西街58号**万达广场"），只写到商圈名可能被解析到同名的另一个区。
 
+## 智能排课
+
+给定学员与日期范围，用 OR-Tools CP-SAT 排出"总驾车通勤最短"的课表。
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m scripts.demo_solve                 # 6 学员 / 下周一~周日
+.\.venv\Scripts\python.exe -m scripts.demo_solve --students 3 --days 5
+.\.venv\Scripts\python.exe -m scripts.demo_solve --fuzz 20       # 随机 20 组，全部过校验器
+```
+
+- 输出：每天的课程顺序与时段、当天通勤、目标值、求解耗时；随后打印**独立校验器**结果（重算 H1–H8，不复用建模代码）。
+- 无解时逐个移除学员定位冲突源，输出"去掉某人后可解，说明它的时间窗与其他人冲突"。
+- 求解结果只写 `schedules` 表，**不直接生成课程**——教练确认后才落 `lessons`，避免驳回留下脏数据。
+- 接口：`POST /api/schedules/solve`（无解返回 200 + `status=infeasible` + 原因，参数错才是 422）。
+
 ## 文档
 
 - [开工清单（照着做）](docs/CHECKLIST.md)
