@@ -51,11 +51,12 @@ def main() -> int:
     settings = get_settings()
     print(f"SMS_PROVIDER = {settings.sms_provider}")
     print(
-        f"签名 = {settings.sms_sign_name or '(空)'}  "
-        f"模板 = {settings.sms_template_code or '(空)'}"
+        f"签名 = {settings.sms_sign_name or '(空)'}  模板 = {settings.sms_template_code or '(空)'}"
     )
-    print(f"AccessKey = {'已配置' if settings.sms_access_key_id else '缺失'} / "
-          f"Secret = {'已配置' if settings.sms_access_key_secret else '缺失'}")
+    print(
+        f"AccessKey = {'已配置' if settings.sms_access_key_id else '缺失'} / "
+        f"Secret = {'已配置' if settings.sms_access_key_secret else '缺失'}"
+    )
 
     try:
         provider = get_sms_provider()
@@ -93,4 +94,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

@@ -120,3 +120,60 @@ def test_confirm_by_lesson_creates_notification_if_missing(db, coach, student_wa
 
     assert lesson.status == "confirmed"
     assert notification.confirmed_at is not None
+
+
+# ---------------- 验证码通道 ----------------
+
+from app.models import NotificationStatus  # noqa: E402
+from app.providers.sms.base import VerifySendResult  # noqa: E402
+from app.services.errors import ConflictError  # noqa: E402
+from app.services.notification_service import confirm_with_code  # noqa: E402
+
+
+class VerifyOnlyProvider:
+    """只发验证码的通道（号码认证 pnvs 的替身）。"""
+
+    name = "pnvs"
+    supports_notice = False
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def send_verify_code(self, phone: str) -> VerifySendResult:
+        self.sent.append(phone)
+        return VerifySendResult(message_id="req-9", out_id="out-9", debug_code="123456")
+
+    def check_verify_code(self, phone: str, code: str, out_id: str | None = None) -> bool:
+        return code == "123456"
+
+    def send(self, phone: str, content: str) -> SendResult:  # noqa: ARG002
+        raise SmsError("号码认证只能发验证码", retryable=False)
+
+
+def test_verify_channel_marks_payload_and_content(db, coach, student_wangjing) -> None:
+    lesson = make_lesson(db, coach, student_wangjing)
+    notification = svc.create_notification(db, lesson)
+    provider = VerifyOnlyProvider()
+
+    svc.send_notification(db, notification, provider=provider)
+
+    assert notification.status == NotificationStatus.SENT
+    assert notification.payload == {"verify": True, "out_id": "out-9", "debug_code": "123456"}
+    assert "验证码短信" in notification.content
+    assert provider.sent == [student_wangjing.phone]
+
+
+def test_confirm_with_code_rejects_wrong_and_accepts_right(db, coach, student_wangjing) -> None:
+    lesson = make_lesson(db, coach, student_wangjing)
+    notification = svc.create_notification(db, lesson)
+    provider = VerifyOnlyProvider()
+    svc.send_notification(db, notification, provider=provider)
+    token = notification.confirm_token
+
+    with pytest.raises(ConflictError):
+        confirm_with_code(db, token, "000000", provider=provider)
+    assert db.get(Lesson, lesson.id).status != "confirmed"
+
+    confirmed = confirm_with_code(db, token, "123456", provider=provider)
+    assert confirmed.status == NotificationStatus.CONFIRMED
+    assert db.get(Lesson, lesson.id).status == "confirmed"
