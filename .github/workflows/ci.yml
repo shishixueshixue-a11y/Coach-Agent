@@ -11,6 +11,31 @@ jobs:
     defaults:
       run:
         working-directory: backend
+
+    # 测试需要真实 PostgreSQL：建表 + 种子数据后再跑，和本地口径一致
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: coach
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app -d coach"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://app:app@localhost:5432/coach
+      MAP_PROVIDER: mock
+      SMS_PROVIDER: mock
+      ASR_PROVIDER: mock
+      TTS_PROVIDER: mock
+      AGENT_CHECKPOINTER: memory
+
     steps:
       - uses: actions/checkout@v4
 
@@ -19,15 +44,21 @@ jobs:
         with:
           enable-cache: true
 
-      # 仓库还没有 uv.lock 时用 uv sync；提交 lock 后改成 uv sync --frozen
+      # uv.lock 已入库，用 frozen 保证 CI 与本地依赖一致
       - name: 安装依赖
-        run: uv sync
+        run: uv sync --frozen
 
       - name: 代码检查
         run: uv run ruff check .
 
       - name: 格式检查
         run: uv run ruff format --check .
+
+      - name: 建表
+        run: uv run alembic upgrade head
+
+      - name: 塞种子数据
+        run: uv run python -m scripts.seed
 
       - name: 单元测试
         run: uv run pytest -q
