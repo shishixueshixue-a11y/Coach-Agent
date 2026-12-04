@@ -2,7 +2,13 @@
 
 教练用自然语言（文字 / 语音 / 图片）完成「建档 → 排课 → 通知 → 确认 → 改课」的业务闭环。排课以 **总通勤时间最短** 为目标，用 OR-Tools CP-SAT 求解，地图走高德真实接口并缓存。
 
-> 当前状态：**M0 工程骨架**（可启动、可测路由，业务功能按 `docs/CHECKLIST.md` 逐阶段补齐）。
+> 当前状态：**P0 业务闭环已完成**（建档 / 排课 / 通知 / 确认 / 改课 / 日历 / 对话助手）；部署、指标看板与多资源建模在 P1。
+
+## 产品资料
+
+- [产品功能介绍（Markdown）](docs/PRODUCT-INTRO.md)
+- [产品功能介绍（Word）](docs/陪练教练智能助手-产品功能介绍.docx)
+- [项目体检报告（2026-12-04）](docs/HEALTH-CHECK-2026-12-04.md)
 
 ## 技术栈
 
@@ -12,7 +18,7 @@
 | 数据库 | PostgreSQL 17（Docker） |
 | Agent | LangGraph（状态图 + 断点恢复 + 人机确认） |
 | 排课 | OR-Tools CP-SAT |
-| 外部服务 | 高德地图 · DeepSeek（文本）· qwen-vl（视觉）· 短信 Mock |
+| 外部服务 | 高德地图 · DeepSeek（文本）· 硅基流动（ASR/TTS）· 阿里云号码认证（验证码） |
 | 前端 | Vue 3 · Vite · JavaScript · Element Plus |
 | 部署 | Docker Compose · Caddy · GitHub Actions |
 
