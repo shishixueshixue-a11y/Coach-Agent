@@ -40,16 +40,18 @@ node node_modules\vite\bin\vite.js --host 127.0.0.1 --port 5173
 > 2026-12-04 做过一次完整体检，修复了鉴权、排课 H4、已有课程冲突、检查点连接等问题，
 > 详见 `docs/HEALTH-CHECK-2026-12-04.md`。
 
-## 三、下次第一件事：部署
+## 三、部署
 
-缺的工程件：
+生产部署件已补齐，按 README 的「部署（腾讯云 Ubuntu 2C2G）」执行：
 
-- `deploy/backend.Dockerfile`、`deploy/frontend.Dockerfile`
-- `deploy/docker-compose.prod.yml`（db / api / web / caddy）
-- entrypoint 里先跑 `alembic upgrade head`
-- `.env.prod` 模板（`JWT_SECRET` 换新、`PUBLIC_BASE_URL=http://IP:8080`）
+- `deploy/backend.Dockerfile`（uv + ffmpeg + Alembic）
+- `deploy/frontend.Dockerfile`（Node 构建 → Caddy 静态托管）
+- `deploy/docker-compose.prod.yml`（db / api / web）
+- `deploy/entrypoint.sh`（等库 → 迁移 → uvicorn）
+- `deploy/Caddyfile`（`/api`、`/confirm` 反代 + SPA fallback）
+- `.env.prod.example`（生产环境变量模板）
 
-需要先拍板三件事：
+上线前仍需拍板三件事：
 
 1. **数据**：清库重来（干净演示）还是沿用现有数据？
 2. **线上短信**：`mock`（打印到容器日志，0 成本）还是真发（0.06 元/条）？

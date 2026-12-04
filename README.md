@@ -373,6 +373,123 @@ pnpm dev
 # 打开 http://localhost:5173
 ```
 
+## 部署（腾讯云 Ubuntu 2C2G）
+
+仓库已经带了生产部署件，不需要在服务器上装 Python/Node：
+
+| 文件 | 作用 |
+|---|---|
+| `deploy/backend.Dockerfile` | Python 3.12 + uv + ffmpeg，启动前自动跑 Alembic |
+| `deploy/frontend.Dockerfile` | Node 构建前端 → Caddy 托管静态文件 |
+| `deploy/docker-compose.prod.yml` | db / api / web 三个服务 |
+| `deploy/entrypoint.sh` | 等数据库 → 迁移 → 启动 uvicorn |
+| `deploy/Caddyfile` | 同源反代 `/api`、`/confirm`，托管 SPA |
+| `.env.prod.example` | 生产环境变量模板 |
+
+### 1. 服务器准备（Ubuntu 22.04/24.04）
+
+```bash
+sudo apt update && sudo apt upgrade -y
+
+# Docker + compose 插件
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER
+newgrp docker
+docker compose version
+
+# 2C2G 建议加 2G swap，避免构建前端/求解时 OOM
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+free -h
+
+# 确认服务器能拉 GitHub
+ssh -T git@github.com
+git clone git@github.com:shishixueshixue-a11y/Coach-Agent.git
+cd Coach-Agent
+```
+
+### 2. 配置 `.env.prod`
+
+```bash
+cp .env.prod.example .env.prod
+openssl rand -hex 32          # 生成 JWT_SECRET
+nano .env.prod
+chmod 600 .env.prod
+```
+
+必须改的项：
+
+- `POSTGRES_PASSWORD` 和 `DATABASE_URL` 里的密码保持一致；
+- `JWT_SECRET` 填上面生成的 64 位串（`APP_ENV=prod` 时默认值会拒绝启动）；
+- `PUBLIC_BASE_URL`、`FRONTEND_ORIGIN` 改成 `http://服务器IP:8080`；
+- `AMAP_KEY`、`LLM_API_KEY`；要真实短信再加阿里云 PNVS 的 Key/签名/模板；
+- `SMS_PROVIDER=mock` 时验证码会显示在注册页的提示里，适合先跑通；正式用改 `pnvs`。
+
+### 3. 启动
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml up -d --build
+```
+
+首次构建在 2C2G 上大约 10–20 分钟（后端要装 OR-Tools + ffmpeg，前端要跑 Vite build）。如果 npm/PyPI 下载慢，在 `.env.prod` 里取消这两行的注释再构建：
+
+```bash
+UV_DEFAULT_INDEX=https://mirrors.cloud.tencent.com/pypi/simple
+NPM_REGISTRY=https://registry.npmmirror.com
+```
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml ps
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml logs -f api
+curl http://127.0.0.1:8080/api/health
+```
+
+`/api/health` 返回 `{"status":"ok","db":"ok"}` 即成功。
+
+### 4. 腾讯云安全组
+
+入站放行：
+
+- `22`（SSH）
+- `8080`（应用；如果后面换 80/443 再改）
+
+**不要**放行 `5432` / `8000`，数据库和 API 只走 Docker 内网。
+
+浏览器打开 `http://服务器IP:8080`。空库可以直接注册教练；想先看演示数据可执行（**会清空现有数据**）：
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml \
+  run --rm -e APP_ENV=dev api python -m scripts.seed
+```
+
+### 5. 更新版本
+
+```bash
+cd Coach-Agent
+git pull --ff-only
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml up -d --build
+```
+
+`entrypoint.sh` 会自动 `alembic upgrade head`，不需要手动迁移。
+
+### 6. HTTPS / 域名
+
+- 有域名并解析到服务器后，把 `deploy/Caddyfile` 的 `:8080` 改成 `你的域名`，安全组放行 `80/443`，`PUBLIC_BASE_URL` / `FRONTEND_ORIGIN` 改成 `https://域名`，Caddy 会自动申请证书；
+- 腾讯云大陆服务器的域名走 80/443 需要 ICP 备案；没备案先用 `IP:8080` 演示；
+- 浏览器麦克风只在 HTTPS 或 localhost 可用，IP + HTTP 下请用「上传录音」入口。
+
+### 7. 数据备份
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml \
+  exec -T db pg_dump -U app coach > coach-$(date +%F).sql
+```
+
+建议把备份放到对象存储或另一台机器；`pgdata` 是 Docker volume，删容器不会丢，但删 volume 会丢。
+
 ## 地图服务与缓存
 
 排课的通勤时间来自地图服务。默认 `MAP_PROVIDER=amap`（需要 `AMAP_KEY`）；没有 Key 或纯离线演示时可切 `mock`，用直线距离估算，不消耗任何配额。

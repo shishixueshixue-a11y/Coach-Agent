@@ -1,14 +1,20 @@
-# 未备案阶段：直接用 IP:8080 访问，不配域名、不申请证书。
-# 备案通过后，把下面的 :8080 换成你的域名（Caddy 会自动申请 HTTPS 证书），其余不变。
+# 生产形态：Caddy 监听 8080，静态前端 + API 同源。
+# 未备案阶段直接用 IP:8080；域名备案后把 :8080 换成你的域名（Caddy 自动申请 HTTPS），
+# 同时把 .env.prod 的 PUBLIC_BASE_URL / FRONTEND_ORIGIN 改成 https://域名。
 :8080 {
 	encode gzip
 
-	# 后端 API
+	# 后端 API（FastAPI 路由都带 /api 前缀）
 	handle /api/* {
 		reverse_proxy api:8000
 	}
 
-	# 前端静态文件（CI 构建后放到 /opt/coach/web，挂载到 /srv）
+	# 学员确认页由后端直接渲染：短信链接指向 /confirm/<token>
+	handle /confirm/* {
+		reverse_proxy api:8000
+	}
+
+	# 前端静态文件（构建镜像时拷到 /srv）
 	handle {
 		root * /srv
 		try_files {path} /index.html
