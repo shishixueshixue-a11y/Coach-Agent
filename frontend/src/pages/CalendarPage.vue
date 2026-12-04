@@ -520,7 +520,7 @@ onMounted(async () => {
           <button class="nav-btn" type="button" title="下个月" @click="shiftMonth(1)">›</button>
           <button class="today-btn" type="button" @click="goToday">今天</button>
         </div>
-        <span class="meta">点某一天查看详情，可改时间或删除</span>
+        <span class="meta">点某一天查看详情；待确认的课点状态徽标可手动确认</span>
       </header>
 
       <div class="weekdays">
@@ -616,14 +616,6 @@ onMounted(async () => {
                 {{ STATUS[l.status]?.label || l.status }}
               </span>
               <div class="ops">
-                <button
-                  v-if="l.status === 'pending'"
-                  class="mini mini-primary"
-                  type="button"
-                  @click="openConfirm(l)"
-                >
-                  确认
-                </button>
                 <button
                   v-if="l.student_id"
                   class="mini"
@@ -1152,9 +1144,18 @@ onMounted(async () => {
 .badge-action {
   cursor: pointer;
   font-family: inherit;
+  line-height: inherit;
+  box-sizing: border-box;
+  appearance: none;
   transition:
     background 0.15s ease,
     border-color 0.15s ease;
+}
+
+.badge-action::after {
+  content: "›";
+  margin-left: 3px;
+  opacity: 0.55;
 }
 
 .badge-action:hover {
