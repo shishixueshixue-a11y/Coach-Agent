@@ -22,6 +22,323 @@
 | 前端 | Vue 3 · Vite · JavaScript · Element Plus |
 | 部署 | Docker Compose · Caddy · GitHub Actions |
 
+## 技术方案
+
+整体是「单体 FastAPI + 分层 + 可替换 Provider」：排课这种重计算放在独立求解器里，对话这种重交互放在 LangGraph 里，两者都通过 service 层复用同一套业务规则；数据库是唯一事实来源。
+
+### 1. 总体架构
+
+```mermaid
+flowchart TB
+  UI["Vue 3 SPA<br/>对话 / 学员 / 排课 / 日历"]
+  EDGE["Caddy / Vite 代理<br/>同源 /api"]
+  API["FastAPI Routers<br/>鉴权 · 校验 · 错误映射"]
+  SVC["Services<br/>业务规则 · 事务 · 状态机"]
+  REPO["Repositories<br/>SQLAlchemy"]
+  DB[("PostgreSQL 17")]
+  AGENT["LangGraph Agent<br/>Supervisor · 专家 · 审批"]
+  SOLVER["CP-SAT 排课<br/>建模 · 求解 · 独立校验"]
+
+  subgraph EXT["外部能力（Provider 可切 Mock）"]
+    MAP["高德地图<br/>geocode · travel · route"]
+    SMS["阿里云 PNVS<br/>验证码"]
+    SPEECH["硅基流动<br/>ASR / TTS"]
+    LLM["DeepSeek<br/>对话模型"]
+    VISION["qwen-vl<br/>图片 / PDF"]
+  end
+
+  UI -->|HTTPS| EDGE
+  EDGE -->|/api| API
+  API --> SVC
+  SVC --> REPO
+  REPO --> DB
+  API --> AGENT
+  AGENT --> SVC
+  API --> SOLVER
+  SOLVER --> MAP
+  SVC --> MAP
+  SVC --> SMS
+  API --> SPEECH
+  API --> VISION
+  AGENT --> LLM
+```
+
+分层原则：**路由只做 HTTP 适配，业务规则在 service，SQL 在 repository，外部能力在 provider**。这样同一套规则可以同时被 API、Agent 工具、CLI 脚本复用。
+
+### 2. 排课链路
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor C as 教练
+  participant API as FastAPI
+  participant DB as PostgreSQL
+  participant S as CP-SAT
+  participant V as 独立校验器
+
+  C->>API: POST /api/schedules/solve
+  API->>DB: 读取教练 / 学员 / 周期内已有课程
+  API->>S: 建模并求解
+  S-->>API: 课表 + 总通勤 + 目标值
+  API->>V: 用结果重算 H1–H8
+  V-->>API: violations
+  API->>DB: 写 schedules（solved / failed）
+  API-->>C: 方案，或可读的无解原因
+
+  C->>API: POST /api/schedules/{id}/confirm
+  API->>DB: 行锁 + 生成 lessons / notifications
+  API-->>C: 待发通知
+  C->>API: 逐人 / 批量发送
+  API-->>C: 发送结果
+```
+
+关键点：
+
+- 求解阶段**只写 `schedules`**，不生成课程；教练确认后才落 `lessons` 和通知。
+- 周期内已有课程作为「不可移动占用」参与建模，二次排课不会排出与日历冲突的方案。
+- 求解器输出必须再过一遍独立校验器；有 `violations` 的方案直接置 `failed`，不能确认。
+- 确认用 `SELECT ... FOR UPDATE` 行锁，课程/通知先提交、短信后发，避免「短信已发、事务回滚」。
+- 无解不是 500：返回 200 + `status=infeasible` + 每条原因（谁、卡在哪个约束）。
+
+### 3. Agent 链路
+
+```mermaid
+flowchart LR
+  U["教练消息<br/>文字 / 语音转写"] --> SUP["Supervisor<br/>路由"]
+  SUP -->|student / lesson / schedule| EXP["领域专家<br/>绑定工具子集"]
+  SUP -->|chitchat| CHAT["闲聊回复"]
+  EXP -->|tool_calls| AP{"approval"}
+  AP -->|只读| TOOLS["ToolNode"]
+  AP -->|写操作| ASK["interrupt<br/>确认卡片"]
+  ASK -->|yes| TOOLS
+  ASK -->|no| END["结束，不改数据"]
+  TOOLS --> EXP
+```
+
+- 写操作审批是**图结构**保证的：只有 `approval` 能连到 `tools`，提示词无法绕过。
+- `no_repeat` 节点拦截「同名同参数重复调用」和「同一工具连续三轮」，避免模型原地打转；同一条消息里查多个日期属于合法批量调用。
+- `AGENT_CHECKPOINTER=postgres` 时确认状态可跨重启恢复；内存模式重启后用 `chat_messages` 最近 20 条重建上下文。
+- 语音只是输入通道：ASR 转成文字后走与打字完全相同的对话/审批链路。
+
+### 4. 关键技术决策
+
+| 问题 | 方案 | 原因 |
+|---|---|---|
+| 多约束排课 | OR-Tools CP-SAT + 独立校验器 | 硬约束多，需要最优/可行解，还要能解释无解 |
+| 通勤时间 | 高德真实驾车时间 + 10 分钟缓冲，两级缓存 | 跨区误差大，缓存控制配额与延迟 |
+| 二次排课 | 已有课程作为固定占用，含前后通勤 | 避免方案看着可行、确认时 409 |
+| 软偏好 | 目标函数惩罚项，先投影到工作窗 | 偏好不该制造无解 |
+| 写操作安全 | 图结构审批 + 确认卡 | 靠提示词要求“先确认”不可靠 |
+| 会话恢复 | checkpointer + 消息表回放 | 进程重启后还能接着聊、接着确认 |
+| 多教练隔离 | 业务表直接带 `coach_id`，子表通过父表归属；token 带教练身份 | 查询默认按教练过滤，越权返回 404 |
+| 外部依赖 | Provider 协议 + Mock + 自动降级 | 无 Key 也能跑通全流程、测试不烧配额 |
+| 确认凭证 | 签名 token（7 天）+ 短信验证码 | 防伪造；学员本人确认 |
+| 可观测性 | 请求号 + 结构化日志 + LangSmith trace | 前端报错能定位到一条日志/一条 trace |
+
+### 5. 部署形态
+
+**开发环境（当前）**：PostgreSQL 跑在 Docker（宿主 `5433`），FastAPI 跑在本机 `8000`，Vite 跑在 `5173` 并把 `/api` 代理到后端。
+
+```mermaid
+flowchart LR
+  B["浏览器"] --> V["Vite :5173"]
+  V -->|/api 代理| A["FastAPI :8000"]
+  A --> P[("PostgreSQL :5433")]
+```
+
+**生产目标（P1，尚未落地）**：Caddy 暴露 `:8080`，静态前端与 `/api` 同源；api 容器 entrypoint 先跑 `alembic upgrade head`；数据库单独容器 + volume；密钥走环境变量。
+
+```mermaid
+flowchart LR
+  B["浏览器"] --> C["Caddy :8080"]
+  C --> W["前端静态文件"]
+  C -->|/api| A["FastAPI 容器"]
+  A --> P[("PostgreSQL 容器")]
+  A --> X["外部 Provider"]
+```
+
+> 生产 compose、Dockerfile、`.env.prod` 还在 P1 清单里，仓库目前只有开发用 compose 与 Caddyfile。
+
+## 数据模型（ER 图）
+
+> 所有表都有 `created_at` / `updated_at`（`TimestampMixin`），图中省略；JSONB 字段在下方单独说明。
+> 图用 Mermaid 编写，GitHub / VS Code Markdown Preview 可直接渲染；不支持时看下方的文字说明。
+
+```mermaid
+erDiagram
+  COACHES ||--o{ STUDENTS : 拥有
+  COACHES ||--o{ LESSONS : 授课
+  COACHES ||--o{ SCHEDULES : 创建
+  COACHES ||--o{ CONVERSATIONS : 对话
+  COACHES ||--o{ AUDIT_LOGS : 写入
+  STUDENTS |o--o{ LESSONS : 上课
+  SCHEDULES |o--o{ LESSONS : 生成
+  LESSONS ||--o{ NOTIFICATIONS : 通知
+  CONVERSATIONS ||--o{ CHAT_MESSAGES : 包含
+
+  COACHES {
+    bigint id PK
+    string name
+    string phone
+    string password_hash
+    string depot_address
+    string depot_city
+    double depot_lng
+    double depot_lat
+    int daily_max_minutes
+    time work_start
+    time work_end
+    int work_minutes
+    string time_preference
+  }
+
+  STUDENTS {
+    bigint id PK
+    bigint coach_id FK
+    string name
+    string phone
+    string address
+    string city
+    double lng
+    double lat
+    string status
+    int purchased_minutes
+    int driving_minutes
+    int work_minutes
+    int preferred_duration
+    jsonb preferred_weekdays
+    jsonb availability
+    string time_preference_hard
+    string time_preference_soft
+    string note
+  }
+
+  LESSONS {
+    bigint id PK
+    bigint coach_id FK
+    bigint student_id FK
+    bigint schedule_id FK
+    string type
+    date date
+    timestamptz start_at
+    timestamptz end_at
+    int duration_minutes
+    string address
+    double lng
+    double lat
+    string status
+    string source
+    timestamptz completed_at
+  }
+
+  SCHEDULES {
+    bigint id PK
+    bigint coach_id FK
+    date start_date
+    date end_date
+    jsonb student_ids
+    jsonb config
+    string status
+    int objective_value
+    int total_travel_minutes
+    jsonb result
+  }
+
+  NOTIFICATIONS {
+    bigint id PK
+    bigint lesson_id FK
+    string channel
+    string template
+    string content
+    string phone
+    jsonb payload
+    string status
+    int retry_count
+    string provider_msg_id
+    string confirm_token UK
+    timestamptz sent_at
+    timestamptz confirmed_at
+  }
+
+  CONVERSATIONS {
+    bigint id PK
+    bigint coach_id FK
+    string thread_id UK
+    string title
+    timestamptz last_message_at
+    int message_count
+  }
+
+  CHAT_MESSAGES {
+    bigint id PK
+    bigint conversation_id FK
+    string role
+    string content
+    jsonb tool_calls
+  }
+
+  AUDIT_LOGS {
+    bigint id PK
+    bigint coach_id FK
+    string action
+    string entity
+    bigint entity_id
+    jsonb before
+    jsonb after
+  }
+
+  MAP_CACHE {
+    int id PK
+    string kind
+    string cache_key UK
+    jsonb payload
+    timestamptz expires_at
+  }
+```
+
+### 关系与删除规则
+
+- **教练 1:N** 学员、课程、排课任务、对话、审计日志；删除教练会级联删除其名下数据。
+- **学员 1:N** 课程；`lessons.student_id` 可空，个人事务（`type=event`）不绑定学员。
+- **排课任务 1:N** 课程；`lessons.schedule_id` 可空，手工建课没有排课任务；删除任务时课程保留（`SET NULL`）。
+- **课程 1:N** 通知。一节课初发、改课、取消都会各留一条，旧通知不覆盖；`confirm_token` 唯一，重发后旧链接不失效但状态可追。
+- **对话 1:N** 消息；删除对话级联删除消息。`thread_id` 唯一，对应 LangGraph 的检查点。
+- **`map_cache` 独立**：没有外键，是带过期时间的通用缓存（`geocode / travel / matrix / route`）。
+- **`audit_logs`**：按 `coach_id + created_at`、`entity + entity_id` 建索引，存变更前后整行快照。
+
+### 状态机
+
+| 实体 | 状态流转 |
+|---|---|
+| 学员 | `active ↔ paused`；`active/paused → graduated/deleted`；`deleted → active` |
+| 课程 | `pending → confirmed → completed`；`pending/confirmed → cancelled`；`cancelled → pending`（撤销删除） |
+| 排课任务 | `draft → solved → applied`；`solved → failed`（无解或校验不通过） |
+| 通知 | `pending → sent → delivered/confirmed`；`pending/sent → failed` |
+
+### JSONB 字段
+
+| 表.字段 | 内容 |
+|---|---|
+| `students.preferred_weekdays` | `[1,3,5]`，ISO 周几；空表示不限 |
+| `students.availability` | `allowed_days` / `allowed_window` / `preferred_window` |
+| `schedules.student_ids` | 本次参与排课的学员 id 列表 |
+| `schedules.config` | 频次、时长、seed、是否返程等求解参数 |
+| `schedules.result` | 完整课表、无解原因、violations，便于回放与审计 |
+| `notifications.payload` | 通道附加信息，验证码通道存 `{verify: true, out_id}` |
+| `chat_messages.tool_calls` | 该轮调用的工具名与参数摘要 |
+| `audit_logs.before/after` | 变更前后的整行快照 |
+
+### 关键索引与约束
+
+- `students (coach_id, phone)` 唯一：同一教练下手机号不重复；`students (coach_id, status)` 支撑列表。
+- `lessons (coach_id, date, start_at)`：冲突校验按「同教练 + 同一天」取相邻课。
+- `lessons.schedule_id` / `lessons.student_id`：按排课任务、按学员回查。
+- `notifications.lesson_id` / `notifications.status`：按课程取通知、按状态扫描待发。
+- `conversations.thread_id` 唯一；`(coach_id, last_message_at)` 支撑历史列表。
+- `chat_messages (conversation_id, id)`：按会话顺序取消息。
+- `map_cache.cache_key` 唯一；`kind` 索引。
+- 相关表用 `CHECK` 约束把状态、时长、课型限定在枚举内，避免脏字符串进库。
+
 ## 目录
 
 ```text
@@ -58,7 +375,7 @@ pnpm dev
 
 ## 地图服务与缓存
 
-排课的通勤时间来自地图服务，默认用离线估算（`MAP_PROVIDER=mock`），不消耗任何配额。
+排课的通勤时间来自地图服务。默认 `MAP_PROVIDER=amap`（需要 `AMAP_KEY`）；没有 Key 或纯离线演示时可切 `mock`，用直线距离估算，不消耗任何配额。
 
 ```powershell
 # 1) 切到高德真实接口：.env 里填 AMAP_KEY（必须是「Web 服务」类型的 Key）+ MAP_PROVIDER=amap
@@ -113,17 +430,21 @@ cd backend
 
 ## 通知与确认闭环
 
-排课方案经教练确认后，生成课程并逐节发送通知（P0 为 Mock：打印到控制台 + 写 `notifications` 表），学员点短信里的链接即可确认。
+排课方案经教练确认后，生成课程并逐节发送通知。通道由 `SMS_PROVIDER` 决定：
+
+- `mock`：只打印到控制台并写 `notifications` 表，0 成本，适合本地演示；
+- `pnvs`：阿里云号码认证，真实下发 6 位验证码，学员在确认页输入验证码完成确认。
 
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m scripts.demo_notify --reset    # 排课 → 确认 → 发通知 → 模拟回执
 ```
 
-- 短信里的链接形如 `http://127.0.0.1:8000/confirm/<token>`，签名、7 天有效、一次性。
-- 不点链接也能验：`POST /api/notifications/mock-receipt {"lesson_id": 226}`。
-- 图片入口：`POST /api/vision/extract-address`（上传地址截图 → 地址 + 经纬度）；语音入口：`POST /api/asr/transcribe`（P0 Mock）。
+- 短信里的链接形如 `http://127.0.0.1:8000/confirm/<token>`，签名、7 天有效。
+- 不点链接也能验：`POST /api/notifications/mock-receipt {"lesson_id": <id>}`。
+- 图片入口：`POST /api/vision/extract-address`（上传地址截图 → 地址 + 经纬度）；语音入口：`POST /api/asr/transcribe`。
 - 发送失败会重试（1s/5s/30s），状态与 `retry_count` 都落库。
+- 日历里也可手动代确认：点「待确认」徽标 → 弹窗确认/取消，适合学员电话/微信口头确认。
 
 ## 语音输入与朗读
 
@@ -164,7 +485,7 @@ npm run dev        # http://localhost:5173
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m pytest -q              # 117 passed
+.\.venv\Scripts\python.exe -m pytest -q              # 179 passed
 .\.venv\Scripts\python.exe -m scripts.verify_p0      # P0 核验 18 项
 ```
 
