@@ -46,7 +46,11 @@ def _resolve_conversation(db: Session, coach_id: int, payload: ChatIn) -> Conver
         existing = db.execute(
             select(Conversation).where(Conversation.thread_id == payload.thread_id)
         ).scalar_one_or_none()
-        if existing is not None and existing.coach_id == coach_id:
+        if existing is not None:
+            # thread_id 全局唯一：命中别人的会话时不能拿同一个 id 再建一条
+            # （会撞唯一约束变 500，更糟的是可能读到别人的检查点状态）。
+            if existing.coach_id != coach_id:
+                raise NotFoundError("找不到对应的对话")
             return existing
         return create_conversation(db, coach_id, thread_id=payload.thread_id)
     return create_conversation(db, coach_id)

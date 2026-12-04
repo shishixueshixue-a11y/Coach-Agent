@@ -137,7 +137,13 @@ def mock_receipt(
 
     手册明确要求提供"模拟回执的命令或接口"，这条就是给验收用的。
     验证码通道用它可以把"学员输码"这一步跳过去，方便演示。
+
+    注意：必须校验课程归属——否则任何登录用户都能拿自增 lesson_id
+    把别人教练的课改成已确认。
     """
+    lesson = db.get(Lesson, payload.lesson_id)
+    if lesson is None or lesson.coach_id != coach_id:
+        raise NotFoundError(f"课程 {payload.lesson_id} 不存在")
     notification = confirm_by_lesson(db, payload.lesson_id)
     db.commit()
     return {

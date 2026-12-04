@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
@@ -17,6 +18,8 @@ from app.scheduling.solver import solve
 from app.scheduling.types import SolveRequest, SolveResult
 from app.scheduling.validator import validate
 from app.services.errors import ConflictError, NotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 def solve_and_persist(
@@ -42,7 +45,12 @@ def solve_and_persist(
 
     payload = result.to_dict()
     payload["violations"] = violations
+    if violations:
+        logger.warning("排课结果未通过独立校验，不允许确认：%s", violations)
 
+    # 校验器是最后一道闸门：它不通过就不能确认。之前 violations 只回给前端展示，
+    # 教练仍能一键落课，等于校验器形同虚设。
+    ok = result.status in {"optimal", "feasible"} and not violations
     schedule = Schedule(
         coach_id=request.coach_id,
         start_date=request.start_date,
@@ -56,9 +64,7 @@ def solve_and_persist(
             "max_seconds": request.max_seconds,
             "return_to_depot": request.return_to_depot,
         },
-        status=ScheduleStatus.SOLVED
-        if result.status in {"optimal", "feasible"}
-        else ScheduleStatus.FAILED,
+        status=ScheduleStatus.SOLVED if ok else ScheduleStatus.FAILED,
         objective_value=result.objective_value,
         total_travel_minutes=result.total_travel_minutes,
         result=payload,
@@ -92,15 +98,21 @@ def confirm_schedule(
     幂等：重复确认不会再生成一批课程，也不会重复发短信。
     """
     from app.services.lesson_service import CST, LessonService
-    from app.services.notification_service import create_and_send
+    from app.services.notification_service import create_notification, send_notification
 
-    schedule = db.get(Schedule, schedule_id)
+    # 行锁：双击"确认方案"时两个请求都会读到 SOLVED，没有锁就会建两套课、
+    # 发两遍短信。锁住这一行后再走"读状态 → 建课 → 改状态"。
+    schedule = db.execute(
+        select(Schedule).where(Schedule.id == schedule_id).with_for_update()
+    ).scalar_one_or_none()
     if schedule is None or schedule.coach_id != coach_id:
         raise NotFoundError(f"排课任务 {schedule_id} 不存在")
 
     if schedule.status == ScheduleStatus.APPLIED:
         lessons = lessons_of_schedule(db, coach_id, schedule_id)
-        notifications = [item for lesson in lessons for item in lesson.notifications]
+        notifications = [
+            item for lesson in lessons for item in lesson.notifications
+        ]
         return schedule, lessons, notifications
 
     if schedule.status != ScheduleStatus.SOLVED:
@@ -138,11 +150,17 @@ def confirm_schedule(
             )
 
     schedule.status = ScheduleStatus.APPLIED
-    if auto_send:
-        notifications = [create_and_send(db, lesson) for lesson in lessons]
-    else:
-        from app.services.notification_service import create_notification
-
-        notifications = [create_notification(db, lesson) for lesson in lessons]
+    notifications = [create_notification(db, lesson) for lesson in lessons]
+    # 先提交"课程 + 待发通知"，再真正发短信。
+    # 反过来的话，短信已经发出去、事务却可能回滚：学员收到链接，点开 404。
     db.commit()
+
+    if auto_send:
+        for item in notifications:
+            try:
+                send_notification(db, item)
+            except Exception:  # noqa: BLE001 - 单条失败不能拖垮整批
+                logger.exception("确认方案后发送通知失败 notification=%s", item.id)
+        db.commit()
+
     return schedule, lessons, notifications

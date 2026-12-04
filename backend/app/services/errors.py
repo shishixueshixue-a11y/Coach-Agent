@@ -25,6 +25,13 @@ class AppError(Exception):
         return body
 
 
+class UnauthorizedError(AppError):
+    """未登录或登录凭证已失效。前端据此清 token 并跳登录页。"""
+
+    code = "UNAUTHORIZED"
+    status_code = 401
+
+
 class ValidationError(AppError):
     """输入不合法：手机号格式、时长档位、时间先后等。"""
 

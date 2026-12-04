@@ -136,10 +136,16 @@ def login(payload: LoginIn, db: Session = Depends(get_db)) -> LoginOut:
     phone = payload.phone.strip()
     settings = get_settings()
 
-    # 先按注册教练查库；查不到再回落到 .env 的演示账号
+    # 先按注册教练查库；查不到再回落到 .env 的演示账号。
+    # 演示账号只在 dev/test 生效：线上若保留这条分支，等于给 coach #1 留了后门。
     coach = authenticate(db, phone, payload.password)
     if coach is None:
-        if phone != settings.auth_phone or payload.password != settings.auth_password:
+        demo_enabled = settings.app_env in {"dev", "test"}
+        if (
+            not demo_enabled
+            or phone != settings.auth_phone
+            or payload.password != settings.auth_password
+        ):
             raise ValidationError("手机号或密码不正确")
         coach = db.execute(select(Coach).order_by(Coach.id)).scalars().first()
         if coach is None:

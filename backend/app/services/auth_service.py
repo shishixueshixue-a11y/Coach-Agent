@@ -25,7 +25,7 @@ from app.models import Coach
 from app.providers.map import get_map_provider
 from app.providers.sms import get_sms_provider
 from app.providers.sms.base import SmsError
-from app.services.errors import ConflictError, ValidationError
+from app.services.errors import ConflictError, UnauthorizedError, ValidationError
 
 TOKEN_SALT = "coach-auth"
 TOKEN_MAX_AGE = 7 * 24 * 3600  # 7 天
@@ -52,11 +52,11 @@ def verify_token(token: str) -> dict:
     try:
         data = _serializer().loads(token, max_age=TOKEN_MAX_AGE)
     except SignatureExpired as exc:
-        raise ValidationError("登录已过期，请重新登录") from exc
+        raise UnauthorizedError("登录已过期，请重新登录") from exc
     except BadSignature as exc:
-        raise ValidationError("登录凭证无效") from exc
+        raise UnauthorizedError("登录凭证无效") from exc
     if not data.get("coach_id"):
-        raise ValidationError("登录凭证缺少教练信息")
+        raise UnauthorizedError("登录凭证缺少教练信息")
     return data
 
 

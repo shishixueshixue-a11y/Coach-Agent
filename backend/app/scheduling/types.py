@@ -40,6 +40,21 @@ class RouteStop:
         return self.start_minute + self.duration_minutes
 
 
+@dataclass(frozen=True)
+class FixedLesson:
+    """排课周期内已经存在的课程，作为不可移动的占用参与建模。
+
+    start/end 是相对教练上班时间的分钟数；node 是通勤矩阵里的下标
+    （-1 表示没有坐标/个人事务，不产生通勤缓冲）。
+    """
+
+    day_index: int
+    start_minute: int
+    end_minute: int
+    node: int = -1
+    buffered: bool = True
+
+
 @dataclass
 class DayPlan:
     date: date

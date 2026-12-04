@@ -26,6 +26,7 @@ from app.scheduling.timeutil import (
     iso_week_key,
     preferred_window,
 )
+from app.scheduling.types import FixedLesson
 
 PREFERENCE_WEIGHT = 1  # λ1：1 分钟偏好偏差 ≈ 1 分钟通勤
 
@@ -76,6 +77,10 @@ class ModelBundle:
     travel_terms: list = field(default_factory=list)
 
 
+def _hhmm(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
 def precheck(
     students: list[StudentSpec],
     days: list[date],
@@ -123,15 +128,23 @@ def precheck(
             continue
 
         window = availability_window(spec.availability)
-        if window is not None and (window[1] - window[0]) < spec.duration:
-            reasons.append(
-                Precheck(
-                    spec.id,
-                    spec.name,
-                    f"允许时段只有 {window[1] - window[0]} 分钟，"
-                    f"放不下一节 {spec.duration} 分钟的课",
-                )
-            )
+        if window is not None:
+            # 只看"学员窗口本身的长度"不够：窗口可能在教练上班时间之外，
+            # 交集放不下同样排不出来，必须在进求解器之前说清楚。
+            usable_start = max(window[0], work_start_minute)
+            usable_end = min(window[1], work_end_minute)
+            if usable_end - usable_start < spec.duration:
+                if usable_end <= usable_start:
+                    reason = (
+                        f"允许时段 {_hhmm(window[0])}-{_hhmm(window[1])} 与教练工作时间 "
+                        f"{_hhmm(work_start_minute)}-{_hhmm(work_end_minute)} 没有交集"
+                    )
+                else:
+                    reason = (
+                        f"允许时段 {_hhmm(window[0])}-{_hhmm(window[1])} 与工作时间的交集只有 "
+                        f"{usable_end - usable_start} 分钟，放不下一节 {spec.duration} 分钟的课"
+                    )
+                reasons.append(Precheck(spec.id, spec.name, reason))
 
         if weekly_freq > len(usable_days):
             reasons.append(
@@ -156,12 +169,18 @@ def build_model(
     daily_lesson_limit: int,
     weekly_freq: int,
     return_to_depot: bool = True,
+    fixed: list[FixedLesson] | None = None,
 ) -> ModelBundle:
-    """建模型。调用前必须先跑 precheck()，否则边界情况会表现成"莫名 infeasible"。"""
+    """建模型。调用前必须先跑 precheck()，否则边界情况会表现成"莫名 infeasible"。
+
+    fixed 是周期内已经存在的课程：它们不参与决策，但必须占住时间，
+    否则"再排一周"会排出和现有课重叠的方案，确认时才 409。
+    """
     model = cp_model.CpModel()
     n = len(students)
     n_days = len(days)
     horizon = work_end_minute - work_start_minute
+    fixed = fixed or []
 
     y: dict[tuple[int, int], cp_model.Variable] = {}
     st: dict[tuple[int, int], cp_model.Variable] = {}
@@ -180,14 +199,27 @@ def build_model(
     for si, spec in enumerate(students):
         allowed = effective_allowed_days(spec)
         window = availability_window(spec.availability)
-        lower_abs, upper_abs = window if window else (work_start_minute, work_end_minute)
+        if window:
+            lower_abs = max(window[0], work_start_minute)
+            upper_abs = min(window[1], work_end_minute)
+        else:
+            lower_abs, upper_abs = work_start_minute, work_end_minute
         lower = max(0, lower_abs - work_start_minute)
         upper = min(horizon, upper_abs - work_start_minute) - spec.duration
-        upper = max(lower, upper)
+        # 窗口放不下一节课：这个学员每天都不能排，而不是把上界抬到 lower
+        # 后在窗口外排（那会同时违反 H4 与学员可用时段）。
+        window_ok = upper >= lower
+        if not window_ok:
+            upper = 0
 
+        # 软偏好只影响目标函数，绝不能把模型变成 infeasible：
+        # 先把偏好窗口投影到工作窗内，early/late 的惩罚就不会溢出变量域。
         pref = preferred_window(spec.availability)
-        pref_start = max(0, pref[0] - work_start_minute) if pref else None
-        pref_end = min(horizon, pref[1] - work_start_minute) if pref else None
+        pref_start: int | None = None
+        pref_end: int | None = None
+        if pref:
+            pref_start = min(max(0, pref[0] - work_start_minute), horizon)
+            pref_end = min(max(0, pref[1] - work_start_minute), horizon)
 
         for d in range(n_days):
             busy = model.NewBoolVar(f"y_{si}_{d}")
@@ -200,6 +232,10 @@ def build_model(
 
             model.Add(start >= lower).OnlyEnforceIf(busy)
             model.Add(start == 0).OnlyEnforceIf(busy.Not())
+            # H4：课程必须在上完班的时刻之前结束（回程不算工时）。
+            model.Add(start + spec.duration <= horizon).OnlyEnforceIf(busy)
+            if not window_ok:
+                model.Add(busy == 0)
             if allowed is not None and days[d].isoweekday() not in allowed:
                 model.Add(busy == 0)
 
@@ -237,6 +273,27 @@ def build_model(
     # "每人每天最多 1 节"由 y 是 BoolVar 天然保证，不需要额外约束。
     for d in range(n_days):
         model.Add(sum(y[(si, d)] * students[si].duration for si in range(n)) <= daily_max_minutes)
+
+    # 已有课程（手工排的、上一轮已确认的）是不可移动的占用：
+    # 新课程要么在它之前结束并留出通勤，要么在它之后开始并留出通勤。
+    # 没有这一层，第二次排同一段时间会生成"看着可行、确认时 409"的方案。
+    for f in fixed:
+        if not (0 <= f.day_index < n_days):
+            continue
+        for si, spec in enumerate(students):
+            busy = y[(si, f.day_index)]
+            start = st[(si, f.day_index)]
+            before = model.NewBoolVar(f"fixed_before_{si}_{f.day_index}_{f.start_minute}")
+            after = model.NewBoolVar(f"fixed_after_{si}_{f.day_index}_{f.start_minute}")
+            model.AddBoolOr([before, after]).OnlyEnforceIf(busy)
+
+            before_limit = f.start_minute
+            after_limit = f.end_minute
+            if f.buffered and f.node >= 0:
+                before_limit -= travel[si + 1][f.node]
+                after_limit += travel[f.node][si + 1]
+            model.Add(start + spec.duration <= before_limit).OnlyEnforceIf([busy, before])
+            model.Add(start >= after_limit).OnlyEnforceIf([busy, after])
 
     # H2 + H5：每天一条回路，串起当天所有有课的学员
     for d in range(n_days):

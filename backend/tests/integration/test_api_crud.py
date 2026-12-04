@@ -164,3 +164,66 @@ def test_solve_schedule_endpoint(client: TestClient) -> None:
     assert body["schedule_id"] > 0
     assert body["total_travel_minutes"] is not None
     assert len(body["days"]) == 7
+
+
+def test_mock_receipt_rejects_other_coach(client: TestClient, db: Session, coach) -> None:
+    """模拟回执也必须校验课程归属，不能拿别人的 lesson_id 刷确认。"""
+    from app.models import Coach
+
+    other = Coach(
+        name="另一位教练",
+        phone="13900009999",
+        depot_address="北京市海淀区中关村大街",
+        depot_city="北京",
+        depot_lng=116.3168,
+        depot_lat=39.9836,
+    )
+    db.add(other)
+    db.commit()
+
+    student = create_student(client)
+    lesson = client.post(
+        "/api/lessons",
+        json={
+            "student_id": student["id"],
+            "start_at": (DAY + timedelta(hours=9)).isoformat(),
+            "end_at": (DAY + timedelta(hours=10)).isoformat(),
+            "duration_minutes": 60,
+        },
+    ).json()
+
+    app.dependency_overrides[get_current_coach_id] = lambda: other.id
+    response = client.post("/api/notifications/mock-receipt", json={"lesson_id": lesson["id"]})
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "NOT_FOUND"
+
+
+def test_update_lesson_student_moves_address(client: TestClient, db: Session) -> None:
+    """只改 student_id 时，接送地址/坐标必须跟着新学员走。"""
+    first = create_student(client, name="甲", phone="13900000011", address="北京市朝阳区望京SOHO")
+    second = create_student(
+        client, name="乙", phone="13900000012", address="北京市海淀区中关村大街"
+    )
+    lesson = client.post(
+        "/api/lessons",
+        json={
+            "student_id": first["id"],
+            "start_at": (DAY + timedelta(hours=9)).isoformat(),
+            "end_at": (DAY + timedelta(hours=10)).isoformat(),
+            "duration_minutes": 60,
+        },
+    ).json()
+
+    patched = client.patch(f"/api/lessons/{lesson['id']}", json={"student_id": second["id"]})
+
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["student_id"] == second["id"]
+    assert body["address"] == second["address"]
+
+    from app.models import Lesson
+
+    row = db.get(Lesson, lesson["id"])
+    assert row is not None
+    assert (row.lng, row.lat) == (second["lng"], second["lat"])

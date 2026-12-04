@@ -28,9 +28,8 @@ def test_login_rejects_wrong_password() -> None:
 
 
 def test_profile_requires_coach() -> None:
+    """没带登录凭证必须 401；默认不再回落成第一个教练。"""
     with TestClient(app) as client:
         response = client.get("/api/coach/profile")
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["depot_address"]
-    assert body["students_active"] >= 1
+    assert response.status_code == 401, response.text
+    assert response.json()["code"] == "UNAUTHORIZED"

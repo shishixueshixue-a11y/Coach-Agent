@@ -21,6 +21,17 @@ from app.scheduling.timeutil import (
 from app.scheduling.types import SolveRequest, SolveResult
 
 
+def _allowed_days(spec: StudentSpec) -> set[int] | None:
+    """校验器自己实现一遍"硬性可上课日 ∩ 偏好星期"，不复用 model 的函数。"""
+    hard = allowed_weekdays(spec.availability)
+    pref = {int(day) for day in (spec.preferred_weekdays or [])} or None
+    if hard is None:
+        return pref
+    if pref is None:
+        return hard
+    return hard & pref
+
+
 def validate(
     request: SolveRequest,
     specs: list[StudentSpec],
@@ -80,8 +91,8 @@ def validate(
             if stop.start_minute < 0 or stop.end_minute > horizon:
                 violations.append(f"{plan.date} {spec.name} 落在工作窗之外")
 
-            # H8-硬：允许的星期与时段
-            allowed = allowed_weekdays(spec.availability)
+            # H8-硬：允许的星期（硬性可上课日 ∩ 偏好星期）与时段
+            allowed = _allowed_days(spec)
             if allowed is not None and plan.date.isoweekday() not in allowed:
                 violations.append(
                     f"{plan.date}（周{plan.date.isoweekday()}）不是 {spec.name} 的允许上课日"
@@ -145,9 +156,11 @@ def validate(
             if stop.student_id not in spec_by_id:
                 violations.append(f"{plan.date} 出现非活跃或未选中的学员 {stop.student_id}")
 
-    # H6：整周内每人恰好 weekly_freq 节（少排和多排都算违规）；
-    # 被周期截断的周只要求不超过。注意要遍历所有学员，
-    # 因为"一节课都没排"的人不会出现在 weekly_counts 里。
+    # H6：完整周内每人恰好 weekly_freq 节（少排和多排都算违规）；
+    # 被周期截断的周只要求不超过。注意：
+    # - 周期里一个完整周都没有时，模型把整个周期当成"一周"，要求排够
+    #   min(freq, 该学员可上课天数)，校验器必须用同一语义；
+    # - 星期口径要和模型一致（硬性 allowed_days ∩ preferred_weekdays）。
     week_days: dict[tuple[int, int], int] = {}
     for day in days:
         key = iso_week_key(day)
@@ -155,6 +168,18 @@ def validate(
     full_weeks = {key for key, count in week_days.items() if count == 7}
 
     for spec in specs:
+        if not full_weeks:
+            allowed = _allowed_days(spec)
+            usable = [day for day in days if allowed is None or day.isoweekday() in allowed]
+            target = min(weekly_freq, len(usable))
+            total = sum(weekly_counts.get((spec.id, week), 0) for week in week_days)
+            if total != target:
+                violations.append(
+                    f"{spec.name} 在周期内排了 {total} 节，"
+                    f"应为 {target} 节（每周 {weekly_freq} 节与可上课天数的较小值）"
+                )
+            continue
+
         for week in full_weeks:
             count = weekly_counts.get((spec.id, week), 0)
             if count != weekly_freq:

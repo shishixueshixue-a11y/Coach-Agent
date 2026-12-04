@@ -15,10 +15,11 @@ import hashlib
 import time
 
 import httpx
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from app.api.deps import get_current_coach_id
 from app.config import get_settings
 from app.services.errors import ServiceUnavailable, ValidationError
 from app.services.route_service import build_route_chain
@@ -73,7 +74,9 @@ def _parse_points(raw: str) -> list[tuple[float, float]]:
 
 
 @router.post("/route")
-def driving_route(payload: RouteRequest) -> dict:
+def driving_route(
+    payload: RouteRequest, _coach_id: int = Depends(get_current_coach_id)
+) -> dict:
     """多段行程 → 一条沿道路的折线。
 
     前端交互地图拿它画 Polyline；静态图在服务端内部走同一条链路，

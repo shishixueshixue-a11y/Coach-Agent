@@ -55,11 +55,14 @@ def _call_signature(call: dict) -> tuple[str, str]:
 def repeated_call_in_last_message(messages) -> bool:  # noqa: ANN001 - langchain 消息
     """最后一条 AI 消息是否让图"原地打转"。
 
-    两条判据，命中任意一条就强制收尾：
-    1. **同名同参数**第二次出现（最典型的原地重试）；
-    2. **同一个工具**在一轮里被调用到第 3 次（参数在变的"换着花样查"，同样是在打转）。
+    判据（命中任意一条就强制收尾）：
+    1. 同一条消息里出现两次完全相同（同名同参数）的调用；
+    2. 本轮（最近一条用户消息之后）已经出现过同名同参数的调用；
+    3. 同一个工具连续三轮都在调（参数在变的"换着花样查"）。
 
-    只看最后一条 AI 消息：历史里出现过重复、但这次是新调用时不该被拦。
+    关键：**同一条消息里并发查多个不同日期不算重复**。模型经常一口气
+    调 3 个 `list_lessons`（今天/明天/后天），按调用次数算会误杀这种
+    合法批量查询，让"这周还有几节课"直接答不出来。
     """
     if not messages:
         return False
@@ -68,26 +71,38 @@ def repeated_call_in_last_message(messages) -> bool:  # noqa: ANN001 - langchain
     if not calls:
         return False
 
-    earlier: set[tuple[str, str]] = set()
-    name_counts: dict[str, int] = {}
-    for message in messages[:-1]:
-        for call in getattr(message, "tool_calls", None) or []:
-            earlier.add(_call_signature(call))
-            name = str(call.get("name") or "")
-            name_counts[name] = name_counts.get(name, 0) + 1
+    # 只统计"本轮"：上一轮被取消/失败的调用不应阻止这一轮重新执行。
+    turn_start = 0
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[index], HumanMessage):
+            turn_start = index + 1
+            break
+    earlier = messages[turn_start:-1]
 
-    local_counts: dict[str, int] = {}
+    earlier_signatures: set[tuple[str, str]] = set()
+    rounds_by_name: dict[str, int] = {}
+    for message in earlier:
+        message_calls = getattr(message, "tool_calls", None) or []
+        names = set()
+        for call in message_calls:
+            earlier_signatures.add(_call_signature(call))
+            names.add(str(call.get("name") or ""))
+        for name in names:
+            rounds_by_name[name] = rounds_by_name.get(name, 0) + 1
+
+    local_signatures: set[tuple[str, str]] = set()
+    local_names: set[str] = set()
     for call in calls:
-        if _call_signature(call) in earlier:
-            return True
-        name = str(call.get("name") or "")
-        local_counts[name] = local_counts.get(name, 0) + 1
-        # 同一工具累计到第 3 次就收尾；注意要算上"同一条消息里的并发调用"，
-        # 模型经常一口气返回多个 list_lessons（实测出现过一条消息 7 个）。
-        if name_counts.get(name, 0) + local_counts[name] >= 3:
-            return True
+        signature = _call_signature(call)
+        if signature in local_signatures:
+            return True  # 同一条消息里重复了同一个调用
+        local_signatures.add(signature)
+        if signature in earlier_signatures:
+            return True  # 本轮已经调过一模一样的
+        local_names.add(str(call.get("name") or ""))
 
-    return False
+    # 第 3 轮再调同一个工具才收尾；第 2 轮允许（模型可能需要补充参数）。
+    return any(rounds_by_name.get(name, 0) >= 2 for name in local_names)
 
 
 def _route_of(text: str) -> str:

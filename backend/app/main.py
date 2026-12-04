@@ -38,6 +38,19 @@ logging.basicConfig(
 
 logger = logging.getLogger("app.request")
 
+# 线上配置自检：默认密钥 + 匿名回落都是"部署即失守"的组合。
+# 本地 dev/test 不拦，只把问题喊出来；生产直接拒绝启动。
+if settings.app_env not in {"dev", "test"}:
+    insecure = []
+    if settings.jwt_secret in {"change-me", "change-me-in-production"} or len(
+        settings.jwt_secret
+    ) < 32:
+        insecure.append("JWT_SECRET 仍是默认值或长度不足 32")
+    if settings.allow_anonymous_coach:
+        insecure.append("ALLOW_ANONYMOUS_COACH 不能在生产开启")
+    if insecure:
+        raise RuntimeError("生产配置不安全：" + "；".join(insecure))
+
 app = FastAPI(
     title="陪练教练智能助手 API",
     version="0.1.0",

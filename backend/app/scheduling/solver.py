@@ -8,23 +8,31 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from ortools.sat.python import cp_model
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Coach, Student
-from app.models.enums import DURATIONS, StudentStatus
+from app.models import Coach, Lesson, Student
+from app.models.enums import DURATIONS, LessonStatus, LessonType, StudentStatus
 from app.providers.map import GeoPoint, get_map_provider
 from app.scheduling.diagnose import diagnose
 from app.scheduling.model import StudentSpec, build_model, precheck
 from app.scheduling.timeutil import date_range, time_to_minutes
-from app.scheduling.types import DayPlan, InfeasibleReason, RouteStop, SolveRequest, SolveResult
+from app.scheduling.types import (
+    DayPlan,
+    FixedLesson,
+    InfeasibleReason,
+    RouteStop,
+    SolveRequest,
+    SolveResult,
+)
 
 logger = logging.getLogger(__name__)
 
 MAX_STUDENTS = 20
+CST = timezone(timedelta(hours=8))
 
 
 def build_specs(students: list[Student], default_duration: int) -> list[StudentSpec]:
@@ -46,24 +54,93 @@ def build_specs(students: list[Student], default_duration: int) -> list[StudentS
 
 
 def build_matrix(
-    coach: Coach, specs: list[StudentSpec], students: list[Student], provider=None
+    points: list[GeoPoint], student_count: int, provider=None
 ) -> list[list[int]]:
-    """节点顺序：[出发地] + 学员（与 warm_matrix 的预热顺序一致）。"""
-    provider = provider or get_map_provider()
-    points = [GeoPoint(coach.depot_lng, coach.depot_lat)]
-    for student in students:
-        if student.lng is None or student.lat is None:
-            raise ValueError(f"学员 {student.name} 缺少经纬度，无法计算通勤（请重新保存地址）")
-        points.append(GeoPoint(student.lng, student.lat))
+    """节点顺序：[出发地] + 学员 + 已有课程点（按需追加）。
 
+    只计算真正用得到的边：核心点（出发地/学员）两两之间，以及
+    已有课程点 ↔ 学员。已有课程之间不会相邻，没必要为它们烧配额。
+    """
+    provider = provider or get_map_provider()
     n = len(points)
+    core = student_count + 1
     matrix = [[0] * n for _ in range(n)]
-    for i in range(n):
-        for j in range(n):
+    for i in range(core):
+        for j in range(core):
             if i == j:
                 continue
             matrix[i][j] = provider.travel_minutes(points[i], points[j])
+
+    for extra in range(core, n):
+        for student in range(1, core):
+            matrix[extra][student] = provider.travel_minutes(points[extra], points[student])
+            matrix[student][extra] = provider.travel_minutes(points[student], points[extra])
     return matrix
+
+
+def _relative_minutes(value: datetime, work_start_minute: int) -> int:
+    local = value.astimezone(CST)
+    return local.hour * 60 + local.minute - work_start_minute
+
+
+def load_fixed_lessons(
+    db: Session,
+    coach_id: int,
+    days: list[date],
+    work_start_minute: int,
+    points: list[GeoPoint],
+) -> list[FixedLesson]:
+    """把周期内已有课程转成"不可移动的占用"。
+
+    个人事务（type=event）只占时间，不产生通勤缓冲；没有坐标的课程
+    同样按"占时间、无缓冲"处理（和 LessonService 的口径一致）。
+    """
+    if not days:
+        return []
+    day_index = {day: i for i, day in enumerate(days)}
+    rows = list(
+        db.execute(
+            select(Lesson).where(
+                Lesson.coach_id == coach_id,
+                Lesson.date >= days[0] - timedelta(days=1),
+                Lesson.date <= days[-1] + timedelta(days=1),
+                Lesson.status != LessonStatus.CANCELLED,
+            )
+        ).scalars()
+    )
+
+    node_by_coord: dict[tuple[float, float], int] = {}
+    for index, point in enumerate(points):
+        node_by_coord[(round(point.lng, 5), round(point.lat, 5))] = index
+
+    fixed: list[FixedLesson] = []
+    for lesson in rows:
+        # 用开始时间（北京时间）归日，避免 date 列在历史数据里按 UTC 落桶。
+        local_start = lesson.start_at.astimezone(CST)
+        index = day_index.get(local_start.date())
+        if index is None:
+            continue
+
+        node = -1
+        buffered = lesson.type == LessonType.LESSON
+        if buffered and lesson.lng is not None and lesson.lat is not None:
+            key = (round(float(lesson.lng), 5), round(float(lesson.lat), 5))
+            node = node_by_coord.get(key, -1)
+            if node < 0:
+                points.append(GeoPoint(float(lesson.lng), float(lesson.lat)))
+                node = len(points) - 1
+                node_by_coord[key] = node
+
+        fixed.append(
+            FixedLesson(
+                day_index=index,
+                start_minute=_relative_minutes(lesson.start_at, work_start_minute),
+                end_minute=_relative_minutes(lesson.end_at, work_start_minute),
+                node=node,
+                buffered=buffered,
+            )
+        )
+    return fixed
 
 
 def solve(
@@ -130,7 +207,14 @@ def solve(
             ],
         )
 
-    matrix = build_matrix(coach, specs, active, provider)
+    points = [GeoPoint(coach.depot_lng, coach.depot_lat)]
+    for student in active:
+        if student.lng is None or student.lat is None:
+            raise ValueError(f"学员 {student.name} 缺少经纬度，无法计算通勤（请重新保存地址）")
+        points.append(GeoPoint(student.lng, student.lat))
+
+    fixed = load_fixed_lessons(db, coach.id, days, work_start, points)
+    matrix = build_matrix(points, len(specs), provider)
 
     # 把建模上下文回传给调用方（service 要用它跑独立校验，避免重复建矩阵）
     if context_out is not None:
@@ -153,6 +237,7 @@ def solve(
         daily_lesson_limit=1,
         weekly_freq=request.weekly_freq,
         return_to_depot=request.return_to_depot,
+        fixed=fixed,
     )
 
     solver = cp_model.CpSolver()

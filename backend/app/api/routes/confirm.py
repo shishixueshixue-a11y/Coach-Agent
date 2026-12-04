@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import html
+
 from fastapi import APIRouter, Depends, Form
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
@@ -87,9 +89,9 @@ def _render_lesson(notification: Notification) -> str:
     return f"""
     <h1>课程确认</h1>
     <dl>
-      <dt>学员</dt><dd>{student.name if student else "-"}</dd>
+      <dt>学员</dt><dd>{html.escape(student.name) if student else "-"}</dd>
       <dt>时间</dt><dd>{start:%Y-%m-%d %H:%M} - {end:%H:%M}</dd>
-      <dt>地点</dt><dd>{lesson.address or "待定"}</dd>
+      <dt>地点</dt><dd>{html.escape(lesson.address) if lesson.address else "待定"}</dd>
       <dt>时长</dt><dd>{lesson.duration_minutes} 分钟</dd>
     </dl>
     {form}
@@ -101,7 +103,7 @@ def confirm_page(token: str, db: Session = Depends(get_db)) -> HTMLResponse:
     try:
         notification = db.get(Notification, verify_token(token))
     except TokenError as exc:
-        return _page("链接无效", f'<h1 class="bad">无法打开</h1><p>{exc}</p>')
+        return _page("链接无效", f'<h1 class="bad">无法打开</h1><p>{html.escape(str(exc))}</p>')
 
     if notification is None:
         return _page("链接无效", '<h1 class="bad">无法打开</h1><p>通知记录不存在。</p>')
@@ -132,7 +134,7 @@ def confirm_submit(
         if notification is None:
             return _page("链接无效", '<h1 class="bad">无法确认</h1><p>通知不存在</p>')
         retry_page = _render_lesson(notification).replace(
-            "</dl>", f'</dl><p class="bad">{exc.message}</p>'
+            "</dl>", f'</dl><p class="bad">{html.escape(exc.message)}</p>'
         )
         return _page("验证码不正确", retry_page)
 

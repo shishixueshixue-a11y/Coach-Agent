@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, Depends, File, UploadFile
 
+from app.api.deps import get_current_coach_id
 from app.providers.asr import ASRError, asr_provider_name, get_asr_provider
 from app.providers.asr.audio import normalize_audio
 from app.services.errors import ServiceUnavailable, ValidationError
@@ -26,6 +27,7 @@ def status() -> dict:
 @router.post("/transcribe")
 async def transcribe(
     file: UploadFile = File(..., description="语音片段（webm/m4a/mp3/wav）"),
+    _coach_id: int = Depends(get_current_coach_id),
 ) -> dict:
     content = await file.read()
     if not content:

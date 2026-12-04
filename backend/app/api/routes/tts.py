@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.api.deps import get_current_coach_id
 from app.config import get_settings
 from app.providers.tts import TTSError, get_tts_provider, tts_mode, tts_provider_name
 from app.services.errors import ServiceUnavailable, ValidationError
@@ -37,7 +38,7 @@ def status() -> dict:
 
 
 @router.post("/speak")
-def speak(payload: SpeakRequest) -> Response:
+def speak(payload: SpeakRequest, _coach_id: int = Depends(get_current_coach_id)) -> Response:
     if tts_mode() == "client":
         return JSONResponse(
             status_code=501,

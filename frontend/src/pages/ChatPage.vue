@@ -38,6 +38,7 @@ const ocrMode = ref('address') // address=地址截图 / paper=纸质资料 / fi
 // 语音：点麦克风开始/结束录音，识别完把文字填进输入框
 const recording = ref(false)
 const transcribing = ref(false)
+const recordStarting = ref(false)
 const recSeconds = ref(0)
 let recorder = null
 let recordStream = null
@@ -51,6 +52,11 @@ const activeMsg = ref(null) // 正在朗读的那条消息（用于显示暂停�
 const paused = ref(false)
 let audioEl = null
 let audioUrl = ''
+let ttsSeq = 0
+
+// 会话请求序号：切会话/新建对话时自增，晚到的响应直接丢弃，
+// 否则 LLM 的慢回复会写进另一个会话，下一条消息也会发错地方。
+let chatSeq = 0
 
 const quickPrompts = ['我明天有几节课？', '帮我查一下学员', '给王芳建一节课，下周三上午 9 点到 10 点']
 
@@ -71,8 +77,11 @@ async function loadConversations() {
 async function openConversation(id) {
   drawerOpen.value = false
   stopSpeak()
+  const seq = ++chatSeq
+  sending.value = false
   try {
     const { data } = await api.get(`/conversations/${id}`)
+    if (seq !== chatSeq) return
     conversationId.value = data.id
     threadId.value = data.thread_id
     pending.value = null
@@ -87,6 +96,7 @@ async function openConversation(id) {
     }
     scrollToBottom()
   } catch (err) {
+    if (seq !== chatSeq) return
     ElMessage.error(errorText(err))
   }
 }
@@ -121,6 +131,7 @@ async function send(text) {
   const content = (text ?? input.value).trim()
   if (!content || sending.value) return
 
+  const seq = ++chatSeq
   messages.value.push({ role: 'user', content, createdAt: new Date().toISOString() })
   input.value = ''
   pending.value = null
@@ -132,11 +143,13 @@ async function send(text) {
       message: content,
       conversation_id: conversationId.value
     })
+    if (seq !== chatSeq) return
     conversationId.value = data.conversation_id
     threadId.value = data.thread_id
     appendAssistant(data)
     loadConversations()
   } catch (err) {
+    if (seq !== chatSeq) return
     ElMessage.error(errorText(err))
     messages.value.push({
       role: 'assistant',
@@ -145,26 +158,36 @@ async function send(text) {
       createdAt: new Date().toISOString()
     })
   } finally {
-    sending.value = false
+    if (seq === chatSeq) sending.value = false
     scrollToBottom()
   }
 }
 
+function onEnter(event) {
+  // 中文输入法选词时的回车不能当发送，也不能 preventDefault
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  send()
+}
+
 async function decide(decision) {
   if (!conversationId.value) return
+  const seq = ++chatSeq
   sending.value = true
   try {
     const { data } = await api.post('/chat/resume', {
       conversation_id: conversationId.value,
       decision
     })
+    if (seq !== chatSeq) return
     pending.value = null
     appendAssistant(data)
     loadConversations()
   } catch (err) {
+    if (seq !== chatSeq) return
     ElMessage.error(errorText(err))
   } finally {
-    sending.value = false
+    if (seq === chatSeq) sending.value = false
     scrollToBottom()
   }
 }
@@ -172,6 +195,8 @@ async function decide(decision) {
 function newSession() {
   drawerOpen.value = false
   stopSpeak()
+  chatSeq += 1
+  sending.value = false
   conversationId.value = null
   threadId.value = null
   pending.value = null
@@ -194,7 +219,7 @@ async function transcribeBlob(blob, filename) {
 }
 
 async function toggleRecord() {
-  if (transcribing.value) return
+  if (transcribing.value || recordStarting.value) return
   if (recording.value) {
     recorder?.stop()
     return
@@ -203,11 +228,14 @@ async function toggleRecord() {
     ElMessage.warning('当前页面不是 HTTPS，浏览器禁用了麦克风；请用 localhost 或 HTTPS 访问')
     return
   }
+  recordStarting.value = true
   try {
     recordStream = await navigator.mediaDevices.getUserMedia({ audio: true })
   } catch (err) {
     ElMessage.warning(`无法打开麦克风：${err?.name || '未知错误'}，请检查浏览器权限`)
     return
+  } finally {
+    recordStarting.value = false
   }
 
   recordChunks = []
@@ -248,6 +276,7 @@ async function toggleRecord() {
 }
 
 function stopSpeak() {
+  ttsSeq += 1 // 让还在路上的合成请求作废，避免它回来后又播一遍
   if (audioEl) {
     audioEl.onended = null
     audioEl.pause()
@@ -301,12 +330,18 @@ async function toggleSpeak(message) {
   }
 
   stopSpeak()
+  const seq = ++ttsSeq
   const text = content.slice(0, 500)
 
   if (ttsMode.value === 'server') {
     try {
       const { data } = await api.post('/tts/speak', { text }, { responseType: 'blob' })
-      audioUrl = URL.createObjectURL(data)
+      const url = URL.createObjectURL(data)
+      if (seq !== ttsSeq) {
+        URL.revokeObjectURL(url)
+        return
+      }
+      audioUrl = url
       audioEl = new Audio(audioUrl)
       audioEl.onended = stopSpeak
       activeMsg.value = message
@@ -318,6 +353,7 @@ async function toggleSpeak(message) {
         ElMessage.warning('浏览器拦截了播放，请再点一次')
       }
     } catch (err) {
+      if (seq !== ttsSeq) return
       stopSpeak()
       ElMessage.error(errorText(err))
     }
@@ -348,6 +384,13 @@ async function onUpload(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
+
+  // accept 只是选择器过滤，用户仍可选"所有文件"；大图/大 PDF 传完才报错太浪费。
+  const limit = uploadMode.value === 'address' ? 5 * 1024 * 1024 : 10 * 1024 * 1024
+  if (file.size > limit) {
+    ElMessage.warning(`文件太大（上限 ${Math.round(limit / 1024 / 1024)}MB）`)
+    return
+  }
 
   imageBusy.value = true
   try {
@@ -601,7 +644,7 @@ onBeforeUnmount(() => {
               :autosize="{ minRows: 1, maxRows: 3 }"
               resize="none"
               :placeholder="transcribing ? '正在识别语音…' : '说一句话，或描述要排的课…'"
-              @keydown.enter.exact.prevent="send()"
+              @keydown.enter.exact="onEnter"
             />
 
             <button

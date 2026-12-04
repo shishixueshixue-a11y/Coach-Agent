@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.models import Coach, Lesson, Notification, Student
@@ -32,6 +34,8 @@ from app.services.errors import ConflictError, NotFoundError, ValidationError
 # 项目统一用北京时间存 TIMESTAMPTZ；调用方传 naive 时间时按北京时间补时区，
 # 而不是静默当 UTC —— 后者会让"晚上 8 点的课"跑到第二天早上。
 CST = timezone(timedelta(hours=8))
+
+logger = logging.getLogger(__name__)
 
 EDITABLE_FIELDS = {
     "start_at",
@@ -63,7 +67,14 @@ class _Draft:
 
 
 def ensure_aware(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=CST)
+    """统一换算成北京时间。
+
+    只补 tzinfo 不换算是不够的：客户端传 `...T23:00:00Z`（= 北京次日 07:00）时，
+    `.date()` 会取到 UTC 的日期，课程被分到前一天，日历查不到、冲突校验也漏掉。
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=CST)
+    return value.astimezone(CST)
 
 
 def minutes_between(start: datetime, end: datetime) -> int:
@@ -123,12 +134,14 @@ class LessonService:
             if student_id is None:
                 raise ValidationError("授课课程必须指定学员", field="student_id")
             student = self._get_student(coach_id, student_id)
-            if student.status != StudentStatus.ACTIVE:
-                raise ConflictError(
-                    f"学员「{student.name}」当前状态是 {student.status}，只有活跃学员能排课",
-                    student_status=student.status,
-                )
+            self._assert_active(student)
             address = address or student.address
+            # 地址与学员默认地址不同时，必须重新解析坐标：
+            # 否则换了个接送点，通勤校验和地图仍按学员家的坐标算。
+            if address and address != student.address and (lng is None or lat is None):
+                point = self._geocode(address, student.city)
+                if point is not None:
+                    lng, lat = point.lng, point.lat
             lng = student.lng if lng is None else lng
             lat = student.lat if lat is None else lat
         elif student_id is not None:
@@ -194,12 +207,25 @@ class LessonService:
             if new_student_id is None:
                 raise ValidationError("授课课程必须指定学员", field="student_id")
             student = self._get_student(coach_id, new_student_id)
-            if new_address is None:
+            self._assert_active(student)
+
+            student_changed = new_student_id != lesson.student_id
+            if student_changed and "address" not in patch:
+                # 只换学员、没显式给地址：接送点必须跟着新学员走，
+                # 否则通知里的地址和通勤校验都还是上一个学员的。
                 new_address = student.address
-            if new_lng is None:
                 new_lng = student.lng
-            if new_lat is None:
                 new_lat = student.lat
+            elif new_address is None:
+                new_address = student.address
+                new_lng = student.lng if new_lng is None else new_lng
+                new_lat = student.lat if new_lat is None else new_lat
+
+            address_changed = new_address is not None and new_address != lesson.address
+            if address_changed and ("lng" not in patch or "lat" not in patch):
+                point = self._geocode(new_address, student.city)
+                if point is not None:
+                    new_lng, new_lat = point.lng, point.lat
 
         draft = _Draft(
             coach_id=coach_id,
@@ -239,7 +265,11 @@ class LessonService:
 
     # ------------------------------------------------------------------ 状态
     def confirm(self, coach_id: int, lesson_id: int) -> Lesson:
-        """学员回执 / 确认链接确认。Day 6 由短信回调调用，现在先留入口。"""
+        """学员回执 / 教练代确认。
+
+        顺手把该课还没确认的通知一起置为已确认：否则课程显示"已确认"、
+        通知仍是"待确认"，教练会在排课页重复点发送。
+        """
         lesson = self.get(coach_id, lesson_id)
         if lesson.status == LessonStatus.CONFIRMED:
             return lesson  # 幂等
@@ -248,6 +278,18 @@ class LessonService:
                 f"课程当前是 {lesson.status}，不能确认", lesson_status=lesson.status
             )
         lesson.status = LessonStatus.CONFIRMED
+        self.db.execute(
+            update(Notification)
+            .where(
+                Notification.lesson_id == lesson.id,
+                Notification.confirmed_at.is_(None),
+                Notification.status != NotificationStatus.FAILED,
+            )
+            .values(
+                status=NotificationStatus.CONFIRMED,
+                confirmed_at=datetime.now(CST),
+            )
+        )
         self.db.flush()
         return lesson
 
@@ -333,6 +375,21 @@ class LessonService:
         if student is None:
             raise NotFoundError(f"学员 {student_id} 不存在", student_id=student_id)
         return student
+
+    def _assert_active(self, student: Student) -> None:
+        if student.status != StudentStatus.ACTIVE:
+            raise ConflictError(
+                f"学员「{student.name}」当前状态是 {student.status}，只有活跃学员能排课",
+                student_status=student.status,
+            )
+
+    def _geocode(self, address: str, city: str | None = None):  # noqa: ANN202 - GeoPoint
+        """把接送地址解析成坐标；失败只记日志，不让整节课建不出来。"""
+        try:
+            return self.map.geocode(address, city or "北京")
+        except Exception as exc:  # noqa: BLE001 - 地图服务失败降级成"无坐标"
+            logger.warning("接送地址解析失败，课程将按无坐标处理：%s (%s)", address, exc)
+            return None
 
     def _travel_minutes(self, a: _Draft, b: _Draft) -> int:
         """两点之间的通勤需求（已含缓冲）。个人事务不产生通勤约束。"""

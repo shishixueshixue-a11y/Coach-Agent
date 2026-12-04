@@ -70,8 +70,10 @@ class Student(TimestampMixin, Base):
     note: Mapped[str | None] = mapped_column(Text)
 
     coach: Mapped["Coach"] = relationship(back_populates="students")  # noqa: F821
+    # 不要 selectin：学员列表接口不需要课程，eager load 会把每个学员的
+    # 全部历史课程都捞出来（一年后就是几十万行）。需要时显式查。
     lessons: Mapped[list["Lesson"]] = relationship(  # noqa: F821
-        back_populates="student", lazy="selectin"
+        back_populates="student", lazy="select"
     )
 
     __table_args__ = (

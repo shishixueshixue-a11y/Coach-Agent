@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import atexit
 import logging
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -16,10 +17,27 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 
 _saver = None
+# PostgresSaver.from_conn_string() 是生成器上下文管理器：不长期持有它，
+# 函数返回后生成器被回收，with 块退出，连接立刻关闭 —— 之后的每次
+# graph.invoke 都写不进检查点。这里保存 cm，进程退出时再关。
+_saver_cm = None
+
+
+def _close_postgres_saver() -> None:
+    global _saver_cm
+    if _saver_cm is not None:
+        try:
+            _saver_cm.__exit__(None, None, None)
+        except Exception:  # noqa: BLE001 - 退出阶段不再抛
+            pass
+        _saver_cm = None
+
+
+atexit.register(_close_postgres_saver)
 
 
 def get_checkpointer():  # noqa: ANN201
-    global _saver
+    global _saver, _saver_cm
     if _saver is not None:
         return _saver
 
@@ -34,6 +52,7 @@ def get_checkpointer():  # noqa: ANN201
             context = PostgresSaver.from_conn_string(dsn)
             saver = context.__enter__()
             saver.setup()
+            _saver_cm = context
             _saver = saver
             logger.info("Agent 检查点：Postgres（断点可跨重启恢复）")
             return _saver

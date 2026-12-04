@@ -20,6 +20,8 @@ const monthLessons = ref([])
 const dayLessons = ref([])
 const loadingMonth = ref(false)
 const loadingDay = ref(false)
+// 切日期的请求序号：连续点不同日期时，只让最后一次响应落地
+let daySeq = 0
 const students = ref([])
 const profile = ref(null)
 
@@ -93,6 +95,9 @@ const dayTitle = computed(() => {
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${week}`
 })
 
+// 手动排课只列活跃学员：停课/毕业学员后端会 409，没必要让教练先踩一次
+const activeStudents = computed(() => students.value.filter((s) => s.status === 'active'))
+
 const daySummary = computed(() => {
   const list = dayLessons.value.filter((l) => l.type === 'lesson' && l.status !== 'cancelled')
   const minutes = list.reduce((sum, l) => sum + l.duration_minutes, 0)
@@ -115,16 +120,20 @@ async function loadMonth() {
 }
 
 async function loadDay() {
+  const seq = ++daySeq
   loadingDay.value = true
+  dayLessons.value = []
   try {
     const { data } = await api.get('/lessons', { params: { date: selectedDay.value } })
+    if (seq !== daySeq) return
     dayLessons.value = data.filter((l) => l.status !== 'cancelled')
   } catch (err) {
+    if (seq !== daySeq) return
     ElMessage.error(errorText(err))
   } finally {
-    loadingDay.value = false
+    if (seq === daySeq) loadingDay.value = false
   }
-  await loadRoute()
+  await loadRoute(seq)
 }
 
 // ---------------- 当天路线 ----------------
@@ -138,7 +147,7 @@ const dayStops = computed(() =>
 
 const hasDepot = computed(() => Boolean(profile.value?.depot_lng && profile.value?.depot_lat))
 
-async function loadRoute() {
+async function loadRoute(seq = daySeq) {
   routeLegs.value = []
   routeTotals.value = null
   if (!hasDepot.value) return
@@ -159,13 +168,15 @@ async function loadRoute() {
   loadingRoute.value = true
   try {
     const { data } = await api.post('/map/route', { points })
+    if (seq !== daySeq) return
     routeLegs.value = data.legs
     routeTotals.value = data
   } catch {
     // 路线算不出来不该挡住日程：保留课程列表，只是不显示里程
+    if (seq !== daySeq) return
     routeLegs.value = []
   } finally {
-    loadingRoute.value = false
+    if (seq === daySeq) loadingRoute.value = false
   }
 }
 
@@ -216,6 +227,7 @@ async function reloadAll() {
 
 function pickDay(cell) {
   selectedDay.value = cell.iso
+  lastAction.value = null
   if (!cell.inMonth) {
     cursor.value = new Date(`${cell.iso}T00:00:00+08:00`)
     loadMonth()
@@ -224,16 +236,18 @@ function pickDay(cell) {
 }
 
 function shiftMonth(delta) {
-  const d = new Date(cursor.value)
-  d.setMonth(d.getMonth() + delta)
+  // 必须归一到 1 号再换月：否则 1/31 点"下个月"会溢出到 3 月，直接跳过 2 月。
+  const d = new Date(cursor.value.getFullYear(), cursor.value.getMonth() + delta, 1)
   cursor.value = d
-  selectedDay.value = toISO(new Date(d.getFullYear(), d.getMonth(), 1))
+  selectedDay.value = toISO(d)
+  lastAction.value = null
   reloadAll()
 }
 
 function goToday() {
   cursor.value = new Date(`${today}T00:00:00+08:00`)
   selectedDay.value = today
+  lastAction.value = null
   reloadAll()
 }
 
@@ -242,6 +256,7 @@ function shiftDay(delta) {
   d.setDate(d.getDate() + delta)
   selectedDay.value = toISO(d)
   cursor.value = new Date(`${selectedDay.value}T00:00:00+08:00`)
+  lastAction.value = null
   reloadAll()
 }
 
@@ -281,8 +296,21 @@ async function undoLast() {
   try {
     if (action.kind === 'delete') {
       await api.post(`/lessons/${action.lesson.id}/restore`)
+      // 删的是已确认课程：恢复状态后补一次确认，才算真的回到删除前
+      if (action.lesson.status === 'confirmed') {
+        await api.post(`/lessons/${action.lesson.id}/confirm`)
+      }
     } else {
-      await api.patch(`/lessons/${action.lesson.id}`, action.prev)
+      await api.patch(`/lessons/${action.lesson.id}`, {
+        start_at: action.prev.start_at,
+        end_at: action.prev.end_at,
+        duration_minutes: action.prev.duration_minutes
+      })
+      // 改时间会把已确认课程打回 pending 并发出改课通知；
+      // 撤销时状态也要一起还原，否则界面说"已撤销"、课程却还是待确认。
+      if (action.prev.status === 'confirmed') {
+        await api.post(`/lessons/${action.lesson.id}/confirm`)
+      }
     }
     lastAction.value = null
     ElMessage.success('已撤销')
@@ -324,7 +352,8 @@ async function saveEdit() {
       ? {
           start_at: editLesson.value.start_at,
           end_at: editLesson.value.end_at,
-          duration_minutes: editLesson.value.duration_minutes
+          duration_minutes: editLesson.value.duration_minutes,
+          status: editLesson.value.status
         }
       : null
     lastAction.value = prev ? { kind: 'update', lesson: editLesson.value, prev } : null
@@ -359,6 +388,49 @@ async function removeLesson(lesson) {
     await reloadAll()
   } catch (err) {
     ElMessage.error(errorText(err))
+  }
+}
+
+// ---------------- 手动确认（教练代学员确认）----------------
+const confirmVisible = ref(false)
+const confirmTarget = ref(null)
+const confirmSaving = ref('') // '' | 'confirm' | 'cancel'
+
+function openConfirm(lesson) {
+  if (!lesson || lesson.status !== 'pending') return
+  confirmTarget.value = lesson
+  confirmVisible.value = true
+}
+
+async function confirmFromDialog() {
+  const lesson = confirmTarget.value
+  if (!lesson) return
+  confirmSaving.value = 'confirm'
+  try {
+    await api.post(`/lessons/${lesson.id}/confirm`)
+    confirmVisible.value = false
+    ElMessage.success('课程已确认')
+    await reloadAll()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    confirmSaving.value = ''
+  }
+}
+
+async function cancelFromDialog() {
+  const lesson = confirmTarget.value
+  if (!lesson) return
+  confirmSaving.value = 'cancel'
+  try {
+    await api.delete(`/lessons/${lesson.id}`)
+    confirmVisible.value = false
+    ElMessage.success('课程已取消')
+    await reloadAll()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    confirmSaving.value = ''
   }
 }
 
@@ -530,10 +602,28 @@ onMounted(async () => {
                 <span class="name">{{ l.student_name || '个人事务' }}</span>
                 <span class="meta ellipsis">{{ l.address || '地点待定' }}</span>
               </div>
-              <span class="badge" :class="STATUS[l.status]?.cls">
+              <button
+                v-if="l.status === 'pending'"
+                class="badge badge-action"
+                :class="STATUS[l.status]?.cls"
+                type="button"
+                title="点击手动确认这节课"
+                @click="openConfirm(l)"
+              >
+                {{ STATUS[l.status]?.label || l.status }}
+              </button>
+              <span v-else class="badge" :class="STATUS[l.status]?.cls">
                 {{ STATUS[l.status]?.label || l.status }}
               </span>
               <div class="ops">
+                <button
+                  v-if="l.status === 'pending'"
+                  class="mini mini-primary"
+                  type="button"
+                  @click="openConfirm(l)"
+                >
+                  确认
+                </button>
                 <button
                   v-if="l.student_id"
                   class="mini"
@@ -588,6 +678,55 @@ onMounted(async () => {
       @saved="onPrefSaved"
     />
 
+    <!-- 待确认课程：教练代学员确认 / 取消 -->
+    <el-dialog v-model="confirmVisible" title="确认这节课" width="380px" align-center>
+      <div v-if="confirmTarget" class="dialog-body">
+        <p class="confirm-name">{{ confirmTarget.student_name || '个人事务' }}</p>
+        <dl class="confirm-meta">
+          <div>
+            <dt>时间</dt>
+            <dd>
+              {{ confirmTarget.date }} {{ fmtTime(confirmTarget.start_at) }}–{{
+                fmtTime(confirmTarget.end_at)
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>地点</dt>
+            <dd>{{ confirmTarget.address || '地点待定' }}</dd>
+          </div>
+          <div>
+            <dt>时长</dt>
+            <dd>{{ confirmTarget.duration_minutes }} 分钟</dd>
+          </div>
+        </dl>
+        <p class="confirm-tip">
+          适用于学员已通过电话/微信口头确认的情况。确认后状态变为「已确认」，不会额外发送短信；
+          如果学员还没回复，请先在排课页发送通知。
+        </p>
+      </div>
+      <template #footer>
+        <el-button :disabled="!!confirmSaving" @click="confirmVisible = false">关闭</el-button>
+        <el-button
+          type="danger"
+          plain
+          :loading="confirmSaving === 'cancel'"
+          :disabled="confirmSaving === 'confirm'"
+          @click="cancelFromDialog"
+        >
+          取消这节课
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="confirmSaving === 'confirm'"
+          :disabled="confirmSaving === 'cancel'"
+          @click="confirmFromDialog"
+        >
+          确认课程
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- 手动排课 -->
     <el-dialog v-model="createVisible" title="手动排课" width="380px" align-center>
       <div class="dialog-body">
@@ -601,7 +740,7 @@ onMounted(async () => {
             style="width: 100%"
             @change="onStudentChange"
           >
-            <el-option v-for="s in students" :key="s.id" :label="s.name" :value="s.id" />
+            <el-option v-for="s in activeStudents" :key="s.id" :label="s.name" :value="s.id" />
           </el-select>
         </div>
         <div class="field">
@@ -1007,6 +1146,63 @@ onMounted(async () => {
   border-color: #f0d3d0;
   background: #fdf3f2;
   color: var(--danger);
+}
+
+/* 待确认徽标本身就是"手动确认"入口 */
+.badge-action {
+  cursor: pointer;
+  font-family: inherit;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.badge-action:hover {
+  border-color: #c9a34a;
+  background: #fbefd2;
+}
+
+.badge-action:focus-visible {
+  outline: 2px solid #c9a34a;
+  outline-offset: 2px;
+}
+
+.confirm-name {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.confirm-meta {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.confirm-meta > div {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.confirm-meta dt {
+  color: var(--ink-3);
+}
+
+.confirm-meta dd {
+  margin: 0;
+  color: var(--ink);
+}
+
+.confirm-tip {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .ops {

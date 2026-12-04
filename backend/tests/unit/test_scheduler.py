@@ -210,3 +210,115 @@ def test_precheck_rejects_empty_intersection() -> None:
         work_end_minute=1200,
     )
     assert any("没有交集" in p.reason for p in problems)
+
+
+# ---------------- H4 / 软偏好 / 已有课程 / 校验器 ----------------
+
+
+def test_window_outside_work_hours_is_infeasible(db: Session, coach) -> None:
+    """学员窗口在教练上班时间之外：必须无解，不能"排到窗口外"。"""
+    student = make_student(
+        db,
+        coach.id,
+        "清晨",
+        "13900000051",
+        116.48,
+        39.99,
+        availability={"allowed_window": ["06:00", "07:00"]},
+    )
+
+    _schedule, result, _violations = solve_and_persist(db, request_for(coach.id, [student]))
+
+    assert result.status == "infeasible"
+    assert any("交集" in item.reason for item in result.infeasible)
+
+
+def test_soft_preference_outside_work_window_still_solves(db: Session, coach) -> None:
+    """偏好 20:00 之后只是惩罚项，不该把整周变成无解。"""
+    student = make_student(
+        db,
+        coach.id,
+        "偏好晚上",
+        "13900000052",
+        116.48,
+        39.99,
+        availability={"preferred_window": ["20:00", "21:00"]},
+    )
+
+    _schedule, result, violations = solve_and_persist(db, request_for(coach.id, [student]))
+
+    assert result.status in {"optimal", "feasible"}, result.infeasible
+    assert violations == []
+
+
+def test_existing_lesson_blocks_conflicting_slot(db: Session, coach) -> None:
+    """周期内已有的课程必须占住时间，新方案不能排到它身上。"""
+    from datetime import datetime
+
+    from app.models import Lesson
+    from app.services.lesson_service import CST
+
+    student = make_student(
+        db,
+        coach.id,
+        "只周一",
+        "13900000053",
+        116.48,
+        39.99,
+        availability={"allowed_days": [1]},
+    )
+    existing = Lesson(
+        coach_id=coach.id,
+        student_id=student.id,
+        date=WEEK_START,
+        start_at=datetime(2027, 3, 1, 8, 0, tzinfo=CST),
+        end_at=datetime(2027, 3, 1, 9, 0, tzinfo=CST),
+        duration_minutes=60,
+        status="pending",
+        type="lesson",
+        address=student.address,
+        lng=student.lng,
+        lat=student.lat,
+    )
+    db.add(existing)
+    db.commit()
+
+    _schedule, result, violations = solve_and_persist(db, request_for(coach.id, [student]))
+
+    assert result.status in {"optimal", "feasible"}, result.infeasible
+    assert violations == []
+    monday = next(day for day in result.days if day.date == WEEK_START)
+    assert monday.stops, "周一仍应能排在已有课程之后"
+    assert monday.stops[0].start_minute >= 60, "不能与 08:00-09:00 的已有课程重叠"
+
+
+def test_validator_requires_target_in_short_window() -> None:
+    """不足一整周时，模型要求排够 min(freq, 可上课天数)，校验器必须同口径。"""
+    from app.scheduling.types import DayPlan, SolveResult
+    from app.scheduling.validator import validate
+
+    days = date_range(date(2027, 3, 1), date(2027, 3, 3))  # 周一到周三
+    spec = StudentSpec(id=1, name="甲", duration=60)
+    request = SolveRequest(
+        coach_id=1,
+        start_date=days[0],
+        end_date=days[-1],
+        student_ids=[1],
+        weekly_freq=1,
+    )
+    empty = SolveResult(
+        status="optimal", days=[DayPlan(date=day) for day in days], total_travel_minutes=0
+    )
+    problems = validate(
+        request,
+        [spec],
+        days,
+        [[0, 10], [10, 0]],
+        empty,
+        work_start_minute=480,
+        work_end_minute=1200,
+        weekly_freq=1,
+        daily_max_minutes=480,
+        return_to_depot=True,
+    )
+    assert any("应为" in item for item in problems), problems

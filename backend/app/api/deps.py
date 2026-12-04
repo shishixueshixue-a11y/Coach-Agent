@@ -11,10 +11,11 @@ from fastapi import Depends, Header
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db.session import get_db
 from app.models import Coach
 from app.services.auth_service import verify_token
-from app.services.errors import NotFoundError, ValidationError
+from app.services.errors import NotFoundError, UnauthorizedError, ValidationError
 
 __all__ = ["get_current_coach_id", "get_db"]
 
@@ -36,4 +37,9 @@ def get_current_coach_id(
         if db.get(Coach, coach_id) is None:
             raise ValidationError("登录的教练不存在，请重新登录")
         return coach_id
-    return _first_coach_id(db)
+
+    # 没带凭证：默认拒绝。只有本地脚本 / 演示显式打开 ALLOW_ANONYMOUS_COACH 时
+    # 才回落到第一个教练（曾经的默认行为，线上等于把 coach #1 的数据全部公开）。
+    if get_settings().allow_anonymous_coach:
+        return _first_coach_id(db)
+    raise UnauthorizedError("请先登录")

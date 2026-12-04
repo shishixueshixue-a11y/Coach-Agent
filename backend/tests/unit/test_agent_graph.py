@@ -194,7 +194,8 @@ def test_three_calls_to_same_tool_also_wraps_up() -> None:
     last = tool_call("list_lessons", {"day": "2026-12-09"}, "c3")
     assert repeated_call_in_last_message([*history, last]) is True
 
-def test_three_parallel_calls_in_one_message_wrap_up() -> None:
+def test_three_parallel_calls_in_one_message_are_allowed() -> None:
+    """一次查三天是合法批量查询，不是原地打转。"""
     last = AIMessage(
         content="",
         tool_calls=[
@@ -203,4 +204,26 @@ def test_three_parallel_calls_in_one_message_wrap_up() -> None:
             {"name": "list_lessons", "args": {"day": "2026-12-09"}, "id": "c"},
         ],
     )
-    assert repeated_call_in_last_message([last]) is True
+    assert repeated_call_in_last_message([HumanMessage("这周有啥课"), last]) is False
+
+
+def test_same_tool_in_three_successive_rounds_wraps_up() -> None:
+    """连续三轮都在查同一个工具（参数不同）才算打转。"""
+    rounds = [
+        tool_call("list_lessons", {"day": "2026-12-07"}, "c1"),
+        tool_call("list_lessons", {"day": "2026-12-08"}, "c2"),
+        tool_call("list_lessons", {"day": "2026-12-09"}, "c3"),
+    ]
+    assert repeated_call_in_last_message([HumanMessage("再查查"), *rounds]) is True
+
+
+def test_cancelled_call_in_previous_turn_can_be_retried() -> None:
+    """上一轮被取消的同参调用，这一轮说"还是执行吧"不能被误杀。"""
+    previous_turn = tool_call("cancel_lesson", {"lesson_id": 3}, "c1")
+    current_turn = tool_call("cancel_lesson", {"lesson_id": 3}, "c2")
+    assert (
+        repeated_call_in_last_message(
+            [HumanMessage("取消第 3 节课"), previous_turn, HumanMessage("还是取消吧"), current_turn]
+        )
+        is False
+    )

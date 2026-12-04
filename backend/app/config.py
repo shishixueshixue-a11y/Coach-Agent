@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     # 短信里确认链接用的域名（本地演示直接指向 API）
     public_base_url: str = "http://127.0.0.1:8000"
     jwt_secret: str = "change-me"
+    # 兼容口子：没有 Authorization 时是否回落成"第一个教练"。
+    # 仅供本地脚本/演示使用；线上必须为 false，否则整个 API 等于免登录。
+    allow_anonymous_coach: bool = False
 
     # 演示用登录账号（P0 单教练；真实鉴权是 P1）
     auth_phone: str = "13900000001"
