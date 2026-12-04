@@ -38,8 +38,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/backend.Dockerfile
+      network: host
       args:
-        UV_DEFAULT_INDEX: ${UV_DEFAULT_INDEX:-https://pypi.org/simple}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple}
     restart: unless-stopped
     env_file:
       - ../.env.prod
@@ -67,10 +68,11 @@ services:
     build:
       context: ..
       dockerfile: deploy/frontend.Dockerfile
+      network: host
       args:
         VITE_AMAP_JS_KEY: ${VITE_AMAP_JS_KEY:-}
         VITE_AMAP_JS_SECURITY_CODE: ${VITE_AMAP_JS_SECURITY_CODE:-}
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
     restart: unless-stopped
     ports:
       - "8080:8080"

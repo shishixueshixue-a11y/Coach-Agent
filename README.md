@@ -437,7 +437,7 @@ docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml up -d --bu
 首次构建在 2C2G 上大约 10–20 分钟（后端要装 OR-Tools + ffmpeg，前端要跑 Vite build）。如果 npm/PyPI 下载慢，在 `.env.prod` 里取消这两行的注释再构建：
 
 ```bash
-UV_DEFAULT_INDEX=https://mirrors.cloud.tencent.com/pypi/simple
+PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
 NPM_REGISTRY=https://registry.npmmirror.com
 ```
 

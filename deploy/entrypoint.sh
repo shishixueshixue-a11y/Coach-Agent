@@ -14,8 +14,16 @@ until alembic upgrade head; do
     echo "[entrypoint] database not ready, retry ${tries}/30..."
     sleep 2
 done
-echo "[entrypoint] migrations done, starting api"
+echo "[entrypoint] migrations done"
 
+# docker compose run --rm api python -m scripts.seed 这类一次性命令：
+# 迁移完成后直接执行传入的命令，而不是又起一个 uvicorn。
+if [ "$#" -gt 0 ]; then
+    echo "[entrypoint] exec: $*"
+    exec "$@"
+fi
+
+echo "[entrypoint] starting api"
 exec uvicorn app.main:app \
     --host 0.0.0.0 \
     --port 8000 \
