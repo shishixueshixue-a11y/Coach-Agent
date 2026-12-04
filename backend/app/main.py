@@ -42,9 +42,10 @@ logger = logging.getLogger("app.request")
 # 本地 dev/test 不拦，只把问题喊出来；生产直接拒绝启动。
 if settings.app_env not in {"dev", "test"}:
     insecure = []
-    if settings.jwt_secret in {"change-me", "change-me-in-production"} or len(
-        settings.jwt_secret
-    ) < 32:
+    if (
+        settings.jwt_secret in {"change-me", "change-me-in-production"}
+        or len(settings.jwt_secret) < 32
+    ):
         insecure.append("JWT_SECRET 仍是默认值或长度不足 32")
     if settings.allow_anonymous_coach:
         insecure.append("ALLOW_ANONYMOUS_COACH 不能在生产开启")

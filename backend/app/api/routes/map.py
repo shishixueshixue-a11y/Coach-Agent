@@ -74,9 +74,7 @@ def _parse_points(raw: str) -> list[tuple[float, float]]:
 
 
 @router.post("/route")
-def driving_route(
-    payload: RouteRequest, _coach_id: int = Depends(get_current_coach_id)
-) -> dict:
+def driving_route(payload: RouteRequest, _coach_id: int = Depends(get_current_coach_id)) -> dict:
     """多段行程 → 一条沿道路的折线。
 
     前端交互地图拿它画 Polyline；静态图在服务端内部走同一条链路，

@@ -3,14 +3,12 @@
 
 # ---------------- 文件解析（PDF 文本 / 正则抽字段） ----------------
 
+
 def test_parse_student_fields_from_text() -> None:
     from app.services.document_service import parse_student_fields
 
     text = (
-        "学员登记表\n"
-        "姓名：李小明\n"
-        "手机号 13912345678\n"
-        "接送地址：北京市朝阳区望京西园三区 12 号楼\n"
+        "学员登记表\n姓名：李小明\n手机号 13912345678\n接送地址：北京市朝阳区望京西园三区 12 号楼\n"
     )
     fields = parse_student_fields(text)
     assert fields["name"] == "李小明"

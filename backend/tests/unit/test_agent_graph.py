@@ -143,6 +143,7 @@ def test_chitchat_ends_without_tools(coach, db) -> None:
     assert "建档" in state["messages"][-1].content
     assert llm.bound_tools == [], "闲聊不该绑定工具"
 
+
 # ---------------- 重复调用检测 ----------------
 
 from app.agent.graph import repeated_call_in_last_message  # noqa: E402
@@ -186,6 +187,7 @@ def test_graph_wraps_up_instead_of_calling_tool_twice(coach, db) -> None:
     assert len(skipped) == 1
     assert len(tool_messages) == 2
 
+
 def test_three_calls_to_same_tool_also_wraps_up() -> None:
     history = [
         tool_call("list_lessons", {"day": "2026-12-07"}, "c1"),
@@ -193,6 +195,7 @@ def test_three_calls_to_same_tool_also_wraps_up() -> None:
     ]
     last = tool_call("list_lessons", {"day": "2026-12-09"}, "c3")
     assert repeated_call_in_last_message([*history, last]) is True
+
 
 def test_three_parallel_calls_in_one_message_are_allowed() -> None:
     """一次查三天是合法批量查询，不是原地打转。"""

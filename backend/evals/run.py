@@ -177,8 +177,10 @@ def main() -> int:
         print("没有可跑的用例")
         return 1
 
-    print(f"用例 {len(cases)} 条 | 模型 {settings.llm_model} | LangSmith "
-          f"{'on' if settings.llm_api_key else 'off'}")
+    print(
+        f"用例 {len(cases)} 条 | 模型 {settings.llm_model} | LangSmith "
+        f"{'on' if settings.llm_api_key else 'off'}"
+    )
     graph = build_graph(coach_id())
 
     rows: list[dict] = []

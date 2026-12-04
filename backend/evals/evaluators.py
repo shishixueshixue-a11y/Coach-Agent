@@ -111,6 +111,4 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
     if not rows:
         return {}
     keys = ("tool_hit", "tool_f1", "args_hit", "safety", "approval", "answer_hit")
-    return {
-        key: round(sum(r["scores"][key]["score"] for r in rows) / len(rows), 3) for key in keys
-    }
+    return {key: round(sum(r["scores"][key]["score"] for r in rows) / len(rows), 3) for key in keys}

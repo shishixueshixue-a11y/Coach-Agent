@@ -110,9 +110,7 @@ def confirm_schedule(
 
     if schedule.status == ScheduleStatus.APPLIED:
         lessons = lessons_of_schedule(db, coach_id, schedule_id)
-        notifications = [
-            item for lesson in lessons for item in lesson.notifications
-        ]
+        notifications = [item for lesson in lessons for item in lesson.notifications]
         return schedule, lessons, notifications
 
     if schedule.status != ScheduleStatus.SOLVED:

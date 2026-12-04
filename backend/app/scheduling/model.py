@@ -273,8 +273,7 @@ def build_model(
             fixed_minutes[item.day_index] += max(0, item.end_minute - item.start_minute)
     for d in range(n_days):
         model.Add(
-            sum(y[(si, d)] * students[si].duration for si in range(n))
-            + fixed_minutes[d]
+            sum(y[(si, d)] * students[si].duration for si in range(n)) + fixed_minutes[d]
             <= daily_max_minutes
         )
 

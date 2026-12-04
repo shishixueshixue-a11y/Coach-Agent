@@ -53,9 +53,7 @@ def build_specs(students: list[Student], default_duration: int) -> list[StudentS
     return specs
 
 
-def build_matrix(
-    points: list[GeoPoint], student_count: int, provider=None
-) -> list[list[int]]:
+def build_matrix(points: list[GeoPoint], student_count: int, provider=None) -> list[list[int]]:
     """节点顺序：[出发地] + 学员 + 已有课程点（按需追加）。
 
     只计算真正用得到的边：核心点（出发地/学员）两两之间，以及
