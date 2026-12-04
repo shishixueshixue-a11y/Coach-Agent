@@ -38,9 +38,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/backend.Dockerfile
-      network: host
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple}
+        APT_MIRROR: ${APT_MIRROR:-}
     restart: unless-stopped
     env_file:
       - ../.env.prod
@@ -68,7 +68,6 @@ services:
     build:
       context: ..
       dockerfile: deploy/frontend.Dockerfile
-      network: host
       args:
         VITE_AMAP_JS_KEY: ${VITE_AMAP_JS_KEY:-}
         VITE_AMAP_JS_SECURITY_CODE: ${VITE_AMAP_JS_SECURITY_CODE:-}

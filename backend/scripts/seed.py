@@ -21,6 +21,7 @@ from app.db.session import SessionLocal
 from app.models import Coach, Lesson, Student
 from app.models.enums import LessonSource, LessonStatus, LessonType, StudentStatus
 from app.providers.map import get_map_provider
+from app.services.auth_service import hash_password
 
 # 北京时区。项目统一用 +08:00 存储 TIMESTAMPTZ，避免"服务器在 UTC"时算错日期
 CST = timezone(timedelta(hours=8))
@@ -150,6 +151,9 @@ def seed() -> None:
         coach = Coach(
             name=COACH["name"],
             phone=COACH["phone"],
+            # 演示账号也写入密码哈希：APP_ENV=prod 时不再走 .env 的演示登录后门，
+            # 但 13900000001 / coach123 仍然可以登录。
+            password_hash=hash_password("coach123"),
             depot_address=COACH["depot_address"],
             depot_city=COACH["depot_city"],
             depot_lng=depot.lng,

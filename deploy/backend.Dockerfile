@@ -9,9 +9,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # ffmpeg：webm/opus → mp3；curl：容器健康检查；libgomp1：OR-Tools 运行时依赖
-# 腾讯云服务器上把 Debian 源换成本地镜像，构建更快
-RUN sed -i "s|deb.debian.org|mirrors.cloud.tencent.com|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null; \
-    sed -i "s|deb.debian.org|mirrors.cloud.tencent.com|g" /etc/apt/sources.list 2>/dev/null; true
+# 国内服务器可传 --build-arg APT_MIRROR=mirrors.cloud.tencent.com 加速 apt
+ARG APT_MIRROR=""
+RUN if [ -n "$APT_MIRROR" ]; then \
+        sed -i "s|deb.debian.org|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null; \
+        sed -i "s|deb.debian.org|$APT_MIRROR|g" /etc/apt/sources.list 2>/dev/null; \
+    fi
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg curl libgomp1 \
     && rm -rf /var/lib/apt/lists/*

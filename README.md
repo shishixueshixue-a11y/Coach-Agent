@@ -348,6 +348,104 @@ deploy/     Compose 与 Caddy 配置
 docs/       计划、清单、结构说明、设计文档
 ```
 
+## 其他人如何克隆并运行
+
+可以。仓库不包含任何密钥，别人 clone 后用自己的 Key 就能跑；没有 Key 也能用 Mock 跑通大部分流程。两种方式按需选：
+
+### 方式 A：Docker 一键运行（不需要装 Python/Node）
+
+前置：Docker Desktop（Windows/Mac）或 Docker Engine + Compose（Linux）。
+
+```bash
+git clone https://github.com/shishixueshixue-a11y/Coach-Agent.git
+cd Coach-Agent
+
+cp .env.prod.example .env.prod
+```
+
+本地体验的最小配置（`nano .env.prod`）：
+
+```ini
+APP_ENV=dev
+ALLOW_ANONYMOUS_COACH=false
+POSTGRES_PASSWORD=coachlocal
+DATABASE_URL=postgresql+psycopg://app:coachlocal@db:5432/coach
+PUBLIC_BASE_URL=http://localhost:8080
+FRONTEND_ORIGIN=http://localhost:8080
+JWT_SECRET=把 openssl rand -hex 32 的输出贴这里
+
+# 没有高德 Key 就先用 Mock；有 Key 再改 amap
+MAP_PROVIDER=mock
+AMAP_KEY=
+VITE_AMAP_JS_KEY=
+VITE_AMAP_JS_SECURITY_CODE=
+
+LLM_API_KEY=你的 DeepSeek Key
+SMS_PROVIDER=mock
+AGENT_CHECKPOINTER=postgres
+```
+
+启动：
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml up -d --build
+```
+
+首次构建会下载后端依赖和前端包，约 5–15 分钟。起来后灌演示数据（**会清空当前库**）：
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml \
+  run --rm -e APP_ENV=dev -e MAP_PROVIDER=mock api python -m scripts.seed
+```
+
+打开 `http://localhost:8080`，用 `13900000001 / coach123` 登录。
+
+> 8080 被占用时，把 `deploy/docker-compose.prod.yml` 的 `"8080:8080"` 改成 `"8081:8080"`，同时把 `.env.prod` 的两个 URL 改成 `http://localhost:8081`。
+>
+> 国内网络构建慢时，在 `.env.prod` 里取消 `PIP_INDEX_URL` / `NPM_REGISTRY` 注释；Linux 服务器还可以叠加 `deploy/docker-compose.hostnet.yml` 使用宿主机网络。
+
+### 方式 B：本地开发（改代码推荐）
+
+```bash
+git clone https://github.com/shishixueshixue-a11y/Coach-Agent.git
+cd Coach-Agent
+cp .env.example .env
+```
+
+编辑 `.env`：
+
+- 没有高德 Key：`MAP_PROVIDER=mock`
+- 没有短信：`SMS_PROVIDER=mock`
+- 只填 `LLM_API_KEY` 也能跑通对话
+
+然后按下面的「快速开始」起数据库、后端和前端。
+
+### Key 怎么准备
+
+| Key | 用途 | 没有时 |
+|---|---|---|
+| `JWT_SECRET` | 登录和确认链接签名 | 必须自己生成，`openssl rand -hex 32` |
+| `POSTGRES_PASSWORD` | 数据库密码 | 自己设，和 `DATABASE_URL` 保持一致 |
+| `AMAP_KEY` | 后端地址解析 / 通勤时间 | 用 `MAP_PROVIDER=mock` 估算，能跑但坐标不真实 |
+| `VITE_AMAP_JS_KEY` + `VITE_AMAP_JS_SECURITY_CODE` | 前端可拖拽地图 | 自动回退静态图 |
+| `LLM_API_KEY` | 对话 Agent | 页面能开，但对话会报模型错误 |
+| `SMS_PROVIDER=pnvs` + 阿里云 Key/签名/模板 | 真实学员验证码 | 用 `mock`，验证码显示在注册页提示里 |
+| `SILICONFLOW_API_KEY` | 语音识别 / 朗读 | ASR 走 Mock，TTS 走浏览器朗读 |
+| `VISION_PROVIDER=qwen` + Key | 图片/PDF 识别 | 默认 Mock，返回固定示例 |
+
+申请入口：高德开放平台（Web 服务 Key 和 JS API Key 是两种，别混用）、DeepSeek 开放平台、阿里云号码认证服务、硅基流动控制台。
+
+### 常见问题
+
+- **登录提示手机号或密码不正确**：`APP_ENV=prod` 时 `.env` 的演示账号后门是关闭的；灌种子数据后演示账号已写入密码哈希，可以直接登录。空库则先在注册页注册。
+- **为什么不灌种子数据就没有账号**：系统默认不预置数据，注册需要短信验证码；本地用 `SMS_PROVIDER=mock` 时验证码会显示在页面提示里。
+- **地图是空白/直线**：检查 `AMAP_KEY`、`VITE_AMAP_JS_KEY`；改了 VITE 变量要重新构建 web 镜像，Vite 是构建时注入。
+- **麦克风按钮不可用**：浏览器只在 HTTPS 或 `localhost` 下允许麦克风；用 IP 访问时改用「上传录音」。
+- **短信真的发出去了**：`SMS_PROVIDER=pnvs` 会真实调用阿里云并计费；演示阶段建议 `mock`。
+- **Windows 下 npm run dev 报 esbuild EPERM**：用 `node node_modules\vite\bin\vite.js --host 127.0.0.1 --port 5173` 直接起。
+
+> 不要把 `.env` / `.env.prod` 提交到 Git；如果 Fork 后要公开仓库，先确认里面没有自己的 Key。
+
 ## 快速开始
 
 前置：Git、uv、Node 20+、Docker Desktop。
@@ -379,7 +477,7 @@ pnpm dev
 
 | 文件 | 作用 |
 |---|---|
-| `deploy/backend.Dockerfile` | Python 3.12 + uv + ffmpeg，启动前自动跑 Alembic |
+| `deploy/backend.Dockerfile` | Python 3.12 + pip + ffmpeg，启动前自动跑 Alembic |
 | `deploy/frontend.Dockerfile` | Node 构建前端 → Caddy 托管静态文件 |
 | `deploy/docker-compose.prod.yml` | db / api / web 三个服务 |
 | `deploy/entrypoint.sh` | 等数据库 → 迁移 → 启动 uvicorn |
