@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session
 
 from app.providers.map.mock import MockMapProvider
-from app.services.errors import ValidationError
-from app.services.lesson_service import CST, LessonService
+from app.services.errors import ConflictError, ValidationError
+from app.services.lesson_service import CST, LessonService, ensure_aware
 
 DAY = datetime(2027, 5, 1, tzinfo=CST)
 
@@ -63,20 +63,25 @@ def test_end_before_start_rejected(db: Session, coach, student_wangjing) -> None
         )
 
 
-def test_cross_midnight_lesson_keeps_start_date(db: Session, coach, student_wangjing) -> None:
-    """23:00-00:30 的课合法：date 记开始那天，跨天不能算错日期。"""
+def test_cross_midnight_lesson_rejected(db: Session, coach, student_wangjing) -> None:
+    """跨天课程一律拒绝：教练工作时间是当天的窗口，23:00-00:30 不可能在窗内。"""
     service = make_service(db)
     start = at(23)
-    lesson = service.create(
-        coach.id,
-        student_id=student_wangjing.id,
-        start_at=start,
-        end_at=start + timedelta(minutes=90),
-        duration_minutes=90,
-    )
-    assert lesson.duration_minutes == 90
-    assert lesson.date == start.date()
-    assert lesson.end_at.date() != lesson.date
+    with pytest.raises(ConflictError) as exc:
+        service.create(
+            coach.id,
+            student_id=student_wangjing.id,
+            start_at=start,
+            end_at=start + timedelta(minutes=90),
+            duration_minutes=90,
+        )
+    assert exc.value.details["rule"] == "work_hours"
+
+
+def test_utc_evening_maps_to_next_beijing_day() -> None:
+    """UTC 23:00 = 北京次日 07:00，日期必须按北京时间归日。"""
+    value = datetime(2027, 3, 1, 23, 0, tzinfo=UTC)
+    assert ensure_aware(value).date().isoformat() == "2027-03-02"
 
 
 @pytest.mark.parametrize("duration", [60, 90, 120])

@@ -29,6 +29,7 @@ from app.providers.map import GeoPoint, MapProvider, get_map_provider
 from app.providers.sms.mock import MockSmsProvider
 from app.repositories.lesson_repo import LessonRepository
 from app.repositories.student_repo import StudentRepository
+from app.scheduling.timeutil import availability_window, merged_allowed_days
 from app.services.errors import ConflictError, NotFoundError, ValidationError
 
 # 项目统一用北京时间存 TIMESTAMPTZ；调用方传 naive 时间时按北京时间补时区，
@@ -36,6 +37,8 @@ from app.services.errors import ConflictError, NotFoundError, ValidationError
 CST = timezone(timedelta(hours=8))
 
 logger = logging.getLogger(__name__)
+
+_WEEKDAY_NAMES = "一二三四五六日"
 
 EDITABLE_FIELDS = {
     "start_at",
@@ -171,6 +174,7 @@ class LessonService:
             lng=lng,
             lat=lat,
         )
+        self._assert_calendar_rules(coach_id, draft, duration_minutes, student)
         self._assert_no_conflict(draft)
         return self.repo.add(lesson)
 
@@ -203,6 +207,7 @@ class LessonService:
         new_lng = patch.get("lng", lesson.lng)
         new_lat = patch.get("lat", lesson.lat)
 
+        student: Student | None = None
         if new_type == LessonType.LESSON:
             if new_student_id is None:
                 raise ValidationError("授课课程必须指定学员", field="student_id")
@@ -236,6 +241,19 @@ class LessonService:
             lng=new_lng,  # type: ignore[arg-type]
             lat=new_lat,  # type: ignore[arg-type]
         )
+        # 只改地址/备注不必重跑时间规则：否则历史遗留的"非偏好日"课程
+        # 连改个接送点都会被挡住。时间、学员、课型变了才按新规则校验。
+        schedule_changed = (
+            new_start != lesson.start_at
+            or new_end != lesson.end_at
+            or new_duration != lesson.duration_minutes
+            or new_student_id != lesson.student_id
+            or new_type != lesson.type
+        )
+        if schedule_changed:
+            self._assert_calendar_rules(
+                coach_id, draft, new_duration, student, exclude_id=lesson.id
+            )
         self._assert_no_conflict(draft, exclude_id=lesson.id)
 
         # 判定"是否动了时间或地点"：决定已确认课程要不要回退 + 重发通知
@@ -381,6 +399,80 @@ class LessonService:
             raise ConflictError(
                 f"学员「{student.name}」当前状态是 {student.status}，只有活跃学员能排课",
                 student_status=student.status,
+            )
+
+    def _assert_calendar_rules(
+        self,
+        coach_id: int,
+        draft: _Draft,
+        duration_minutes: int,
+        student: Student | None,
+        *,
+        exclude_id: int | None = None,
+    ) -> None:
+        """手动 / Agent 建课也要遵守教练与学员的排课规则。
+
+        智能排课有 H4（工作窗）/ H7（每日上限）/ H8（学员可上课日），
+        但写入口之前只查冲突，于是日历里能排出"21:00 的课""学员不偏好的
+        星期""一天排 9 小时"。这里把同一套硬规则补到写入口；
+        个人事务（event）不受工作时间限制。
+        """
+        if draft.type != LessonType.LESSON:
+            return
+
+        coach = self.db.get(Coach, coach_id)
+        if coach is None:
+            raise NotFoundError(f"教练 {coach_id} 不存在")
+
+        start = draft.start_at.astimezone(CST)
+        end = draft.end_at.astimezone(CST)
+        if start.date() != end.date():
+            raise ConflictError(
+                f"课程 {_fmt(start)}-{end:%H:%M} 跨天，请拆成两节",
+                rule="work_hours",
+            )
+
+        start_minute = start.hour * 60 + start.minute
+        end_minute = end.hour * 60 + end.minute
+        work_start = coach.work_start.hour * 60 + coach.work_start.minute
+        work_end = coach.work_end.hour * 60 + coach.work_end.minute
+        if start_minute < work_start or end_minute > work_end:
+            raise ConflictError(
+                f"课程 {start:%H:%M}-{end:%H:%M} 超出教练工作时间 "
+                f"{coach.work_start:%H:%M}-{coach.work_end:%H:%M}",
+                rule="work_hours",
+            )
+
+        if student is not None:
+            allowed = merged_allowed_days(student.availability, student.preferred_weekdays)
+            if allowed is not None and start.isoweekday() not in allowed:
+                names = "、".join(f"周{_WEEKDAY_NAMES[day - 1]}" for day in sorted(allowed))
+                raise ConflictError(
+                    f"学员「{student.name}」只在{names}上课，"
+                    f"{start:%Y-%m-%d} 是周{_WEEKDAY_NAMES[start.isoweekday() - 1]}",
+                    rule="student_weekday",
+                )
+
+            window = availability_window(student.availability)
+            if window is not None and (start_minute < window[0] or end_minute > window[1]):
+                raise ConflictError(
+                    f"学员「{student.name}」可上课时段为 "
+                    f"{window[0] // 60:02d}:{window[0] % 60:02d}-"
+                    f"{window[1] // 60:02d}:{window[1] % 60:02d}，"
+                    f"课程 {start:%H:%M}-{end:%H:%M} 超出",
+                    rule="student_window",
+                )
+
+        others = [
+            item
+            for item in self.repo.list_on_day(coach_id, draft.date)
+            if item.id != exclude_id and item.type == LessonType.LESSON
+        ]
+        total = sum(item.duration_minutes for item in others) + duration_minutes
+        if total > coach.daily_max_minutes:
+            raise ConflictError(
+                f"当天教学共 {total} 分钟，超过教练每日上限 {coach.daily_max_minutes} 分钟",
+                rule="daily_max",
             )
 
     def _geocode(self, address: str, city: str | None = None):  # noqa: ANN202 - GeoPoint

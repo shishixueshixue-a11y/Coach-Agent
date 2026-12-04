@@ -69,5 +69,22 @@ def allowed_weekdays(availability: dict | None) -> set[int] | None:
     return {int(day) for day in days}
 
 
+def merged_allowed_days(
+    availability: dict | None, preferred_weekdays: list[int] | None
+) -> set[int] | None:
+    """「硬性可上课日」与「偏好星期」取交集；两边都为空表示不限。
+
+    智能排课和手动建课必须用同一口径，否则会出现"求解器说周三不行、
+    手动却能排进周三"的矛盾。
+    """
+    hard = allowed_weekdays(availability)
+    preferred = {int(day) for day in (preferred_weekdays or [])} or None
+    if hard is None:
+        return preferred
+    if preferred is None:
+        return hard
+    return hard & preferred
+
+
 def now_minutes(base: datetime) -> int:  # pragma: no cover - 辅助函数
     return base.hour * 60 + base.minute

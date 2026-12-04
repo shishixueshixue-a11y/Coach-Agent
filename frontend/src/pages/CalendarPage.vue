@@ -461,7 +461,10 @@ function openCreate() {
 
 function onStudentChange(id) {
   const s = students.value.find((x) => x.id === id)
-  if (s) createForm.value.address = s.address || ''
+  if (!s) return
+  createForm.value.address = s.address || ''
+  // 选中带偏好的学员时，时长默认跟偏好走；仍可手动改
+  if (s.preferred_duration) createForm.value.duration = s.preferred_duration
 }
 
 async function saveCreate() {

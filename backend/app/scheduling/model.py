@@ -21,9 +21,9 @@ from ortools.sat.python import cp_model
 
 from app.models.enums import DURATIONS
 from app.scheduling.timeutil import (
-    allowed_weekdays,
     availability_window,
     iso_week_key,
+    merged_allowed_days,
     preferred_window,
 )
 from app.scheduling.types import FixedLesson
@@ -46,13 +46,7 @@ class StudentSpec:
 
 def effective_allowed_days(spec: StudentSpec) -> set[int] | None:
     """把「硬性可上课日」和「偏好星期」合起来：有交集就用交集，否则空集。"""
-    hard = allowed_weekdays(spec.availability)
-    pref = {int(d) for d in (spec.preferred_weekdays or [])} or None
-    if hard is None:
-        return pref
-    if pref is None:
-        return hard
-    return hard & pref
+    return merged_allowed_days(spec.availability, spec.preferred_weekdays)
 
 
 @dataclass
@@ -271,8 +265,18 @@ def build_model(
 
     # H7：每日教学分钟数上限（不含通勤）。
     # "每人每天最多 1 节"由 y 是 BoolVar 天然保证，不需要额外约束。
+    # 已有课程也要计入上限，否则求解器按"新排的课"算 H7、写入口按
+    # "已有 + 新排"算 H7，确认时会出现 409。
+    fixed_minutes = [0] * n_days
+    for item in fixed:
+        if 0 <= item.day_index < n_days and item.buffered:
+            fixed_minutes[item.day_index] += max(0, item.end_minute - item.start_minute)
     for d in range(n_days):
-        model.Add(sum(y[(si, d)] * students[si].duration for si in range(n)) <= daily_max_minutes)
+        model.Add(
+            sum(y[(si, d)] * students[si].duration for si in range(n))
+            + fixed_minutes[d]
+            <= daily_max_minutes
+        )
 
     # 已有课程（手工排的、上一轮已确认的）是不可移动的占用：
     # 新课程要么在它之前结束并留出通勤，要么在它之后开始并留出通勤。
